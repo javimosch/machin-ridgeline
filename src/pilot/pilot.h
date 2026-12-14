@@ -19,9 +19,9 @@ double pl_patch_cx(void);
 double pl_patch_cz(void);
 void pl_patch_height(int k, double h);
 void pl_patch_apply(void);
-// advance; turn -1..1 steers the canopy, open != 0 pulls the handle, flare != 0 pulls both toggles down:
-// it slows the sink for 1.5 s, then the canopy stalls
-void pl_step(double dt, double turn, int open, int flare);
+// advance; turn -1..1 steers canopy, dinghy or feet; open != 0 pulls the ripcord; brace != 0 hauls on the
+// risers before touchdown (slows him for 1.5 s); walk -1..2 on foot and in the dinghy
+void pl_step(double dt, double turn, int open, int brace, double walk);
 int pl_phase(void);
 double pl_x(void);
 double pl_y(void);

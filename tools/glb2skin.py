@@ -22,6 +22,16 @@ def read(j, blob, i):
     at = v.get('byteOffset', 0) + a.get('byteOffset', 0); step = v.get('byteStride', size)
     return [struct.unpack_from('<%d%s' % (w, f), blob, at + k * step) for k in range(a['count'])]
 
+def cycle(data, frames, fps):
+    """One walk cycle out of a clip: the two frames, about a second apart, whose joint turns match best."""
+    rot = [v for (n, p), v in data.items() if p == 'rotation']
+    def gap(a, b):
+        return sum(1 - abs(sum(x * y for x, y in zip(r[min(a, len(r) - 1)], r[min(b, len(r) - 1)]))) for r in rot)
+    pairs = [(gap(a, b), a, b) for a in range(int(0.4 * fps), frames) for b in range(a + int(0.9 * fps), min(a + int(1.5 * fps), frames - int(0.2 * fps)))]
+    d, a, b = min(pairs)
+    print('walk cycle: frames %d..%d of %d, mismatch %.4f' % (a, b, frames, d))
+    return a, b
+
 def main(out, rigged, clips):
     j, blob = load(rigged)
     skin = j['skins'][0]; joints = skin['joints']; nodes = j['nodes']
@@ -58,7 +68,8 @@ def main(out, rigged, clips):
     anims = b''
     for spec in clips:
         name, path = spec.split('=', 1)
-        cj, cb = load(path)
+        loop = path.endswith(':loop')
+        cj, cb = load(path[:-5] if loop else path)
         by_name = {n.get('name'): i for i, n in enumerate(cj['nodes'])}
         a = cj['animations'][0]
         track = {(c['target']['node'], c['target']['path']): a['samplers'][c['sampler']] for c in a['channels']}
@@ -67,8 +78,9 @@ def main(out, rigged, clips):
         data = {}
         for key, s in track.items():
             v = read(cj, cb, s['output']); data[key] = v
-        anims += struct.pack('<16sIf', name.encode(), frames, fps)
-        for f in range(frames):
+        first, last = cycle(data, frames, fps) if loop else (0, frames - 1)
+        anims += struct.pack('<16sIf', name.encode(), last - first + 1, fps)
+        for f in range(first, last + 1):
             for n in order:
                 i = by_name[nodes[n]['name']]
                 t = data.get((i, 'translation')); r = data.get((i, 'rotation'))

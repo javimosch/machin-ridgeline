@@ -1,8 +1,8 @@
 # The player's cockpit frame. Eye at the origin, +x forward, +y left, z up, metres. Original layout.
 import math
-frame = 'mat("frame", color=(0.11,0.12,0.14), metallic=0.5, roughness=0.55)'
-trim = 'mat("trim", color=(0.62,0.27,0.07), metallic=0.3, roughness=0.5)'
-panel = 'mat("panel", color=(0.06,0.07,0.09), metallic=0.3, roughness=0.7)'
+frame = 'mat("frame", color=(0.13,0.17,0.10), metallic=0.3, roughness=0.65)'      # interior green
+trim = 'mat("trim", color=(0.30,0.20,0.10), metallic=0.1, roughness=0.8)'        # leather
+panel = 'mat("panel", color=(0.045,0.045,0.04), metallic=0.3, roughness=0.6)'
 knob = 'mat("knob", color=(0.30,0.32,0.36), metallic=0.8, roughness=0.3)'
 lamp = 'mat("lamp", color=(1.0,0.45,0.1), emissive=(1.0,0.4,0.05), emissive_strength=2.0)'
 def pts(l): return "[" + ", ".join("(%.3f,%.3f,%.3f)" % p for p in l) + "]"
@@ -12,7 +12,7 @@ L.append(f'shield = box(0.22, 1.9, 0.05, at=(0.98, 0, -0.335)) | {frame}')
 L.append(f'hood = box(0.16, 0.44, 0.05, at=(0.97, 0, -0.29)) | {frame}')
 L.append(f'face = box(0.05, 1.9, 0.52, at=(0.92, 0, -0.61)) | {panel}')
 L.append(f'lip = box(0.03, 1.9, 0.014, at=(0.88, 0, -0.362)) | {trim}')
-# instrument bezels: heading, radar, altitude (the HUD draws inside them)
+# instrument bezels: airspeed, compass, altimeter (the HUD draws inside them)
 for k, (y, r) in enumerate(((0.267, 0.085), (0.0, 0.108), (-0.267, 0.085))):
     L.append(f'bezel_{k} = torus({r}, 0.012) | rot(0,90,0) | move(0.885, {y}, -0.54) | {knob}')
     L.append(f'dial_{k} = cyl({r}, 0.01, segs=32, axis=x, at=(0.893, {y}, -0.54)) | {frame}')
@@ -35,4 +35,9 @@ for s, n in ((1, "l"), (-1, "r")):
     for i in range(6):
         L.append(f'key_{n}{i} = box(0.02, 0.05, 0.024, at=(0.89, {s*(0.27 + i*0.066)}, -0.385)) | {knob}')
 L.append(f'bow = tube({pts([(0.90, 0.60, 0.50), (0.90, 0.32, 0.60), (0.90, 0.0, 0.625), (0.90, -0.32, 0.60), (0.90, -0.60, 0.50)])}, r=0.028) | {frame}')
+# reflector gunsight on the hood, and the flat armoured windscreen it looks through
+L.append(f'sight = box(0.07, 0.09, 0.05, at=(0.90, 0, -0.245)) | {panel}')
+L.append(f'sightring = torus(0.030, 0.006) | rot(0,90,0) | move(0.88, 0, -0.195) | {knob}')
+for s, n in ((1, "l"), (-1, "r")):
+    L.append(f'screen_{n} = tube({pts([(0.97, s*0.20, -0.31), (0.91, s*0.30, 0.60)])}, r=0.014) | {frame}')
 print("\n".join(L))

@@ -1,36 +1,45 @@
 # machin-ridgeline
 
-A small cockpit air-combat game over a mountain island, written in [machin](https://github.com/javimosch/machin) (MFL).
-Bandits come over the rim; shoot them down and don't hit the ground. Native Linux binary.
+A small Second World War air-combat game over a mountain island, written in [machin](https://github.com/javimosch/machin)
+(MFL). Raiders come over the rim; shoot their wings off, and when yours goes, bail out. Native Linux binary.
 
-**Status: spike.** One map, one aircraft, one enemy type, a gun. No sound, menus or scoring beyond kills.
-Tested only on Linux x86-64 with Intel graphics. Original game, art and code, apart from the reuse listed below.
+**Status: spike.** One map, one aircraft a side, guns and flak (flak is scenery: it does not damage). No sound,
+menus or missions. Tested only on Linux x86-64 with Intel graphics. Aircraft, markings, art and code are
+original, apart from the reuse listed below; it is period flavour, not a simulation.
 
-## Ejection (a spike: vacille outside Godot)
+## Damage
+Where a round lands matters. Three hits take a wing or the tail off; the aircraft then rolls and dives, and the
+part falls away. A damaged aircraft trails smoke. Lose a wing above 40 m and you bail out by yourself.
 
-**E** ejects (it also fires by itself when you are shot down more than 40 m up). Left and right steer
-the canopy, **Down** flares just before touchdown, **Enter** flies again. The canopy opens by itself
-after 1.5 s; Space pulls it sooner.
+## Bailing out (a spike: vacille outside Godot)
+**E** bails out. You fall, the round canopy opens (Space pulls it sooner), and you hang from it:
 
-The pilot is modelled with forma, rigged with ossature, moved by elan, and between the seat and the
-get-up he is vacille's character: its engine-free core
-(`src/core/`) on raw Jolt, in `src/pilot/pilot.cpp`. vacille is private, so **this part builds only
-where it is checked out** (`VACILLE`, `JOLT`, `JOLT_LIB` in `build-pilot.sh`).
+| Where | Keys |
+|---|---|
+| parachute | left/right slip and turn, **Down** hauls on the risers for a soft landing |
+| on foot | **Up** walk, **Shift** run, **Down** back, left/right turn |
+| dinghy | **Up** paddle, left/right turn; step ashore in the shallows |
+| any | **Enter** flies again |
 
-The ground is the danger: predicted touchdown speed, slope and water are passed to vacille's
-`danger()`, so he guards or curls, and a hard arrival costs health and legs.
+A braced landing on gentle ground keeps him on his feet. A hard one, or a steep slope, ragdolls him; he gets
+up if he is not too hurt. The sea puts him in a dinghy.
+
+The pilot is modelled with forma, rigged with ossature and moved by elan. While he falls, and on a hard
+arrival, he is vacille's character: its engine-free core (`src/core/`) on raw Jolt, in `src/pilot/pilot.cpp`.
+vacille is private, so **this part builds only where it is checked out** (`VACILLE`, `JOLT`, `JOLT_LIB` in
+`build-pilot.sh`).
 
 What the spike found:
-- **Works as is:** `World` is a small interface (about 110 lines on Jolt, angles need no sign flip),
-  `Skin` maps an ossature rig with no overrides, ragdoll to skinned mesh to elan clip hand over cleanly.
-- **Balance differs:** pushed at the chest on flat ground (`tests/stand.cpp`) he stays up to 55 N.s in
-  all eight directions and falls from about 80. vacille's figures in Godot fall from 40. Not investigated.
-- **One flat floor:** the core has no slopes. The adapter moves `ground_height` under him every tick
-  while Jolt collides with the real terrain. His balance logic has not been tried standing on a slope.
-- **Not the core's job:** parachute, water, touchdown damage and the canopy arm pose are the adapter's.
-- **Get-up:** done by elan's clips here, not by vacille's own.
+- **Works as is:** `World` is a small interface (about 110 lines on Jolt, angles need no sign flip), `Skin`
+  maps an ossature rig with no overrides, and `take_over` / `release` hand him between clips and ragdoll.
+- **Balance differs:** pushed at the chest on flat ground (`tests/stand.cpp`) he stays up to 55 N.s in all
+  eight directions and falls from about 80. vacille's figures in Godot fall from 40. Not investigated.
+- **One flat floor:** the core has no slopes. The adapter moves `ground_height` under him every tick while Jolt
+  collides with the real terrain. His balance logic has not been tried standing on a slope.
+- **Not the core's job:** canopy, dinghy, walking and touchdown damage are the adapter's; the parachute descent
+  is a point mass posed from a clip, not ragdoll. Get-up and walking are elan's clips.
 
-Not tested: flying the descent by hand (steering and flare), Enter to fly again, sound (there is none).
+Not tested by hand: steering, bracing, walking, paddling and Enter (the same code paths run headless).
 
 ## Run
 Needs `machin`, a C compiler, OpenGL 3.3 and the OpenGL and X11 development headers.
@@ -38,7 +47,7 @@ Needs `machin`, a C compiler, OpenGL 3.3 and the OpenGL and X11 development head
 ```sh
 ./build.sh                                        # fetches raylib 5.0 into vendor/ on first run
 ./machin-ridgeline                                # fly
-./machin-ridgeline --demo 186.8 --shot view.png   # the autopilot flies for that long, then one image
+./machin-ridgeline --demo 20 --eject 40 --ditch --shot view.png   # autopilot, bail out over the river, one image
 ./test.sh                                         # headless: five minutes of simulated combat
 ```
 Run from the repo root, or set `RIDGELINE_DATA` to it.
@@ -49,14 +58,16 @@ Run from the repo root, or set `RIDGELINE_DATA` to it.
 | A / D | yaw |
 | W / S | throttle |
 | space | fire |
+| E | bail out |
 | P | autopilot |
 
 ## Layout
 - `src/world.src`, `src/game.src`: terrain, flight, guns, enemy pilots. No graphics, so tests run them headless.
-- `src/hud.src`: head-up display, radar and instruments.
+- `src/hud.src`: gunsight and instruments.
 - `src/scene_gl.h`, `src/shaders/`: sky with clouds, land, sea, meshes, tracers.
-- `models/scripts/`: the aircraft and cockpit as [forma](https://www.npmjs.com/package/forma-3d) scripts. The
-  committed `models/*.mesh` are built from them with `tools/glb2mesh.py`; forma is not needed to build the game.
+- `models/scripts/`: the aircraft, pilot and cockpit as [forma](https://www.npmjs.com/package/forma-3d) scripts. The
+  committed `models/*.mesh` and `pilot.skin` are built from them by `tools/planes.sh` and `tools/pilot.sh`; neither
+  is needed to build the game.
 
 ## Reused from earlier spikes
 - Sea: the wave simulation of [machin-ocean](https://github.com/javimosch/machin-ocean), whose compute shaders

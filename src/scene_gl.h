@@ -6,7 +6,7 @@
 #include <math.h>
 #include "pilot/pilot.h"
 
-#define SC_MODELS 4
+#define SC_MODELS 11
 static struct {
     GLuint sky, land, sea, model, glow, noise, empty, land_vao;
     int land_count;
@@ -130,6 +130,16 @@ static inline void sc_glow(double ax, double ay, double az, double bx, double by
     glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE); glDepthMask(GL_FALSE);
     glUniform3f(LOC(p, "uA"), ax, ay, az); glUniform3f(LOC(p, "uB"), bx, by, bz); glUniform1f(LOC(p, "uRadius"), radius);
     glUniform4f(LOC(p, "uColor"), r, g, b, a);
+    glUniform1f(LOC(p, "uSmoke"), 0);
+    glBindVertexArray(sc.empty); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+}
+// a dark, soft puff: smoke and flak cover what is behind them, they do not add light
+static inline void sc_smoke(double x, double y, double z, double radius, double a) {
+    GLuint p = sc.glow; sc_use(p);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE);
+    glUniform3f(LOC(p, "uA"), x, y, z); glUniform3f(LOC(p, "uB"), x, y, z); glUniform1f(LOC(p, "uRadius"), radius);
+    glUniform4f(LOC(p, "uColor"), 0.035, 0.032, 0.03, a); glUniform1f(LOC(p, "uSmoke"), 1);
     glBindVertexArray(sc.empty); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDepthMask(GL_TRUE); glDisable(GL_BLEND);
 }

@@ -3,7 +3,11 @@ func drop(label, x, z, agl, speed, flare, dive) (p) {
 	ground := height(x, z)
 	if ground < 0.0 { ground = 0.0 }
 	f3 := unit3(v3(0.0, 0.0 - dive, 1.0))
-	c := Craft{v3(x, ground + agl, z), f3, unit3(v3(0.0, 1.0, dive)), speed, 100.0, 0.0, 0.0}
+	c := start_craft()
+	c.pos = v3(x, ground + agl, z)
+	c.f = f3
+	c.u = unit3(v3(0.0, 1.0, dive))
+	c.speed = speed
 	eject_from(c)
 	t := 0.0
 	worst := 0.0
@@ -11,12 +15,12 @@ func drop(label, x, z, agl, speed, flare, dive) (p) {
 	while t < 120.0 && pl_phase() != 5 && pl_phase() != 6 {
 		arena {
 			f := 0
-			if flare == 1 { f = auto_flare() }
-			pilot_step(1.0 / 60.0, 0.0, 0, f)
+			if flare == 1 { f = auto_brace() }
+			pilot_step(1.0 / 60.0, 0.0, 0, f, 0.0)
 		}
 		if pl_danger() > worst { worst = pl_danger() }
 		if pl_impact() > 0.0 && touch == 0.0 { touch = t }
-		if (pl_phase() == 7 && t > touch + 6.0) || (pl_phase() == 3 && touch > 0.0 && t > touch + 8.0) { break }
+		if (pl_phase() == 7 && t > touch + 6.0) || (pl_phase() == 3 && touch > 0.0 && t > touch + 18.0) { break }
 		if int(t * 60.0) % 600 == 0 && env("TRACE") != "" { println("  t " + str(int(t)) + " " + phase_name(pl_phase()) + " agl " + str(int(pl_agl())) + " vy " + str(int(pl_vspeed())) + " speed " + str(int(pl_speed()))) }
 		t = t + 1.0 / 60.0
 	}
@@ -24,13 +28,29 @@ func drop(label, x, z, agl, speed, flare, dive) (p) {
 	p = pl_phase()
 }
 
+// walk, or paddle, for some seconds and say how far he got
+func travel(label, seconds, walk) (d) {
+	x := pl_x()
+	z := pl_z()
+	t := 0.0
+	while t < seconds {
+		arena { pilot_step(1.0 / 60.0, 0.0, 0, 0, walk) }
+		t = t + 1.0 / 60.0
+	}
+	d = length(v3(pl_x() - x, 0.0, pl_z() - z))
+	println("  " + label + ": " + str(int(d)) + " m in " + str(int(seconds)) + " s, " + phase_name(pl_phase()))
+}
+
 func main() {
 	pl_init("models/pilot.skin")
 	side := river_x(0.0) + 500.0
-	plain := drop("250 m, no flare", side, 0.0, 250.0, 95.0, 0, 0.0)
-	flared := drop("250 m, flared", side, 0.0, 250.0, 95.0, 1, 0.0)
+	plain := drop("250 m, no brace", side, 0.0, 250.0, 95.0, 0, 0.0)
+	walked := travel("walk", 5.0, 1.0)
+	braced := drop("250 m, braced", side, 0.0, 250.0, 95.0, 1, 0.0)
 	low := drop("10 m, too low", side, 0.0, 10.0, 95.0, 0, 0.0)
-	water := drop("into the river", river_x(150.0) - 40.0, 0.0, 120.0, 20.0, 0, 0.0)
+	water := drop("into the river", river_x(150.0) - 10.0, 0.0, 120.0, 20.0, 0, 0.0)
+	afloat := pl_y()
+	paddled := travel("paddle", 5.0, 1.0)
 	dive := drop("diving at 60 m", side, 0.0, 60.0, 120.0, 0, 1.2)
-	if plain != 5 || flared != 5 || water != 7 || dive == 5 { exit(1) }
+	if plain != 5 || walked < 3.0 || braced != 5 || water != 7 || paddled < 2.0 || afloat < 0.0 - 0.2 || dive == 5 { exit(1) }
 }

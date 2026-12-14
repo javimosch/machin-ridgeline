@@ -55,124 +55,85 @@ func pad3(n) (s) {
 	while len(s) < 3 { s = "0" + s }
 }
 
+// a round dial on the panel; value 0..1 sweeps the needle three quarters of the way round
+func gauge(x, y, r, name, text, value, u) {
+	DrawCircle(x, y, float(r), Color{14, 14, 12, 245})
+	DrawCircleLines(x, y, float(r), Color{190, 180, 150, 255})
+	k := 0
+	while k < 12 {
+		a := float(k) * 0.5235987755982988
+		DrawLine(x + int(sin(a) * float(r) * 0.82), y - int(cos(a) * float(r) * 0.82), x + int(sin(a) * float(r) * 0.96), y - int(cos(a) * float(r) * 0.96), Color{215, 205, 175, 220})
+		k = k + 1
+	}
+	a := 3.926990816987241 + value * 4.71238898038469
+	line(x, y, x + int(sin(a) * float(r) * 0.8), y - int(cos(a) * float(r) * 0.8), Color{255, 240, 200, 255})
+	text_mid(name, x, y - r / 2, 11 * u / 10, Color{200, 190, 160, 230})
+	text_mid(text, x, y + r / 3, 15 * u / 10, Color{255, 240, 200, 255})
+}
+
+func wing_state(name, hp, lost, x, y, u) {
+	col := Color{215, 205, 175, 230}
+	if hp < 20.0 { col = amber(255) }
+	if lost { col = Color{255, 80, 50, 255} }
+	label(name, x, y, 16 * u / 10, col)
+}
+
 func hud(g, v) {
 	c := g.craft[0]
 	// tenths of a pixel per design pixel at 720p
 	u := v.h * 10 / 720
 	cx := v.w / 2
 	cy := v.h / 2
-	// combiner glass
-	gw := 250 * u / 10
-	DrawRectangle(cx - gw, cy - 170 * u / 10, gw * 2, 340 * u / 10, Color{3, 22, 24, 105})
-	DrawRectangleLines(cx - gw, cy - 170 * u / 10, gw * 2, 340 * u / 10, green(70))
+	// the reflector sight: a lit ring and pip on its glass, ring width a wingspan at 250 m
+	ring := 46 * u / 10
+	amberish := Color{255, 190, 80, 215}
+	DrawCircleLines(cx, cy, float(ring), amberish)
+	DrawCircleLines(cx, cy, float(ring) - 1.0, amberish)
+	DrawCircle(cx, cy, 2.5, amberish)
+	line(cx - ring - 22 * u / 10, cy, cx - ring + 8 * u / 10, cy, amberish)
+	line(cx + ring - 8 * u / 10, cy, cx + ring + 22 * u / 10, cy, amberish)
+	line(cx, cy + ring - 8 * u / 10, cx, cy + ring + 22 * u / 10, amberish)
 
-	// pitch ladder
-	flat := unit3(v3(c.f.x, 0.0, c.f.z))
-	right := unit3(cross(flat, v3(0.0, 1.0, 0.0)))
-	p := -60
-	while p <= 60 {
-		a := float(p) / 57.29577951308232
-		mid := add(v.eye, scale(add(scale(flat, cos(a)), v3(0.0, sin(a), 0.0)), 1000.0))
-		side := scale(right, 45.0)
-		if p == 0 { side = scale(right, 130.0) }
-		x1, y1, ok1 := screen(v, add(mid, scale(side, 2.4)))
-		x2, y2, ok2 := screen(v, add(mid, scale(side, 1.0)))
-		x3, y3, ok3 := screen(v, sub(mid, scale(side, 1.0)))
-		x4, y4, ok4 := screen(v, sub(mid, scale(side, 2.4)))
-		inside := ok1 && ok2 && ok3 && ok4
-		for_y := []int{y1, y2, y3, y4}
-		for_x := []int{x1, x2, x3, x4}
-		j := 0
-		while j < 4 {
-			if abs(float(for_y[j] - cy)) > float(165 * u / 10) || abs(float(for_x[j] - cx)) > float(245 * u / 10) { inside = false }
-			j = j + 1
+	// an enemy out of view is called: an arrow toward the nearest
+	near := nearest_bandit(g)
+	b := g.craft[near]
+	if b.down <= 0.0 && b.lost == 0 {
+		d := sub(b.pos, v.eye)
+		x, y, ok := screen(v, b.pos)
+		if !ok || x < 0 || x > v.w || y < 0 || y > v.h {
+			px := dot(d, v.right)
+			py := dot(d, v.up)
+			m := sqrt(px * px + py * py) + 0.001
+			ax := cx + int(px / m * float(230 * u / 10))
+			ay := cy - int(py / m * float(230 * u / 10))
+			DrawCircle(ax, ay, float(6 * u) / 10.0, amber(210))
+			text_mid(str(int(length(d))) + " M", ax, ay + 10 * u / 10, 14 * u / 10, amber(230))
 		}
-		if inside {
-			line(x1, y1, x2, y2, green(190))
-			line(x3, y3, x4, y4, green(190))
-			if p != 0 { label(str(p), x1 + 4, y1 - 6, 12 * u / 10, green(150)) }
-		}
-		p = p + 10
 	}
-
-	// heading tape
-	hdg := heading_of(c.f)
-	k := int(hdg) / 10 - 3
-	while k <= int(hdg) / 10 + 3 {
-		x := cx + int((float(k * 10) - hdg) * float(u) * 0.55)
-		if abs(float(x - cx)) < float(150 * u / 10) {
-			DrawLine(x, cy - 135 * u / 10, x, cy - 128 * u / 10, green(200))
-			text_mid(pad3(((k * 10) % 360 + 360) % 360), x, cy - 155 * u / 10, 14 * u / 10, green(220))
-		}
-		k = k + 1
-	}
-	DrawLine(cx, cy - 126 * u / 10, cx, cy - 116 * u / 10, amber(255))
 
 	ground := height(c.pos.x, c.pos.z)
 	if ground < 0.0 { ground = 0.0 }
 	agl := int(c.pos.y - ground)
-	boxed("KM/H", str(int(c.speed * 3.6)), cx - 190 * u / 10, cy - 12 * u / 10, u)
-	boxed("AGL M", str(agl), cx + 190 * u / 10, cy - 12 * u / 10, u)
-	label("KILLS  " + str(g.kills), cx - 230 * u / 10, cy + 110 * u / 10, 16 * u / 10, green(255))
-	label("HULL  " + str(int(c.hp)) + "%", cx + 140 * u / 10, cy + 110 * u / 10, 16 * u / 10, green(255))
-	text_mid("GUN", cx, cy + 140 * u / 10, 16 * u / 10, amber(255))
-	if agl < 80 && c.down <= 0.0 { text_mid("PULL UP", cx, cy - 195 * u / 10, 20 * u / 10, Color{255, 100, 60, 255}) }
-
-	// gun cross
-	DrawCircleLines(cx, cy, float(12 * u) / 10.0, green(255))
-	DrawLine(cx - 24 * u / 10, cy, cx - 12 * u / 10, cy, green(255))
-	DrawLine(cx + 12 * u / 10, cy, cx + 24 * u / 10, cy, green(255))
-	DrawLine(cx, cy - 24 * u / 10, cx, cy - 12 * u / 10, green(255))
-
-	// bandits: a bracket on each, range and lead mark on the nearest
-	near := nearest_bandit(g)
-	i := 1
-	while i <= BANDITS {
-		b := g.craft[i]
-		if b.down <= 0.0 {
-			x, y, ok := screen(v, b.pos)
-			if ok {
-				s := 9 * u / 10
-				if i == near {
-					s = 15 * u / 10
-					brackets(x, y, s, amber(255))
-					text_mid(str(int(length(sub(b.pos, c.pos)))) + " M", x, y - s - 18 * u / 10, 14 * u / 10, amber(255))
-					lx, ly, lok := screen(v, lead(c, b))
-					if lok && length(sub(b.pos, c.pos)) < 900.0 { DrawCircleLines(lx, ly, float(6 * u) / 10.0, amber(255)) }
-				} else {
-					brackets(x, y, s, amber(150))
-				}
-			}
-		}
-		i = i + 1
-	}
-
-	// radar on the panel: ahead is up, 2 km to the rim
-	rx := cx
+	hdg := heading_of(c.f)
+	// the three instruments sit in the cockpit's bezels
 	ry := v.h - 58 * u / 10
-	rr := 50 * u / 10
-	DrawCircle(rx, ry, float(rr), Color{6, 30, 30, 235})
-	DrawCircleLines(rx, ry, float(rr), green(160))
-	DrawCircleLines(rx, ry, float(rr / 2), green(70))
-	DrawCircle(rx, ry, 3.0, green(255))
-	i = 1
-	while i <= BANDITS {
-		if g.craft[i].down <= 0.0 {
-			d := sub(g.craft[i].pos, c.pos)
-			px := dot(d, right) / 2000.0
-			py := dot(d, flat) / 2000.0
-			m := sqrt(px * px + py * py)
-			if m > 1.0 {
-				px = px / m
-				py = py / m
-			}
-			DrawCircle(rx + int(px * float(rr)), ry - int(py * float(rr)), float(3 * u) / 10.0 + 1.0, amber(255))
-		}
-		i = i + 1
-	}
-	text_mid("HDG " + pad3(int(hdg)), rx - 150 * u / 10, ry - 8 * u / 10, 18 * u / 10, green(230))
-	text_mid("ALT " + str(int(c.pos.y)), rx + 150 * u / 10, ry - 8 * u / 10, 18 * u / 10, green(230))
+	rr := 44 * u / 10
+	gauge(cx - 150 * u / 10, ry, rr, "MPH", str(int(c.speed * 2.237)), clampf(c.speed / 190.0, 0.0, 1.0), u)
+	gauge(cx, ry, rr, "HDG", pad3(int(hdg)), 0.0, u)
+	a := hdg / 57.29577951308232
+	line(cx, ry, cx + int(sin(a) * float(rr) * 0.8), ry - int(cos(a) * float(rr) * 0.8), Color{255, 90, 60, 255})
+	gauge(cx + 150 * u / 10, ry, rr, "ALT ft", str(int(c.pos.y * 3.281)), clampf(c.pos.y / CEILING, 0.0, 1.0), u)
 
+	x := 24 * u / 10
+	y := v.h - 120 * u / 10
+	DrawRectangle(x - 10, y - 10, 200 * u / 10, 100 * u / 10, Color{14, 14, 10, 170})
+	label("VICTORIES " + str(g.kills), x, y, 18 * u / 10, Color{240, 230, 200, 255})
+	label("AIRFRAME " + str(int(c.hp)) + "%", x, y + 26 * u / 10, 18 * u / 10, Color{240, 230, 200, 255})
+	wing_state("L WING", c.wl, (c.lost & LEFT) != 0, x, y + 52 * u / 10, u)
+	wing_state("TAIL", c.tl, (c.lost & TAIL) != 0, x + 74 * u / 10, y + 52 * u / 10, u)
+	wing_state("R WING", c.wr, (c.lost & RIGHT) != 0, x + 126 * u / 10, y + 52 * u / 10, u)
+	if agl < 80 && c.down <= 0.0 { text_mid("PULL UP", cx, cy - 195 * u / 10, 20 * u / 10, Color{255, 100, 60, 255}) }
+	if c.lost != 0 { text_mid("SHE'S COMING APART", cx, cy - 120 * u / 10, 30 * u / 10, Color{255, 90, 50, 255}) }
 	if c.down > 0.0 { text_mid("SHOT DOWN", cx, cy - 40 * u / 10, 48 * u / 10, Color{255, 90, 50, 255}) }
 }
 
@@ -183,12 +144,13 @@ func eject_hud(v) {
 	y := v.h - 190 * u / 10
 	size := 20 * u / 10
 	row := 26 * u / 10
-	DrawRectangle(x - 10, y - 10, 310 * u / 10, 6 * row + 14, Color{3, 22, 24, 150})
-	DrawText(to_upper(phase_name(p)), x, y, size, green(255))
-	DrawText("AGL " + str(int(pl_agl())) + " m   sink " + str(int(0.0 - pl_vspeed())) + " m/s", x, y + row, size, green(230))
-	DrawText("HEALTH " + str(int(pl_health())), x, y + 2 * row, size, green(230))
-	DrawText("ground slope " + str(int(pl_slope() * 100.0)) + "%", x, y + 3 * row, size, green(200))
+	cream := Color{240, 230, 200, 255}
+	DrawRectangle(x - 10, y - 10, 310 * u / 10, 6 * row + 14, Color{14, 14, 10, 160})
+	DrawText(to_upper(phase_name(p)), x, y, size, cream)
+	DrawText("height " + str(int(pl_agl())) + " m   sink " + str(int(0.0 - pl_vspeed())) + " m/s", x, y + row, size, cream)
+	DrawText("HEALTH " + str(int(pl_health())), x, y + 2 * row, size, cream)
+	DrawText("ground slope " + str(int(pl_slope() * 100.0)) + "%", x, y + 3 * row, size, cream)
 	DrawText("danger " + str(int(pl_danger() * 100.0)) + "   fear " + str(int(pl_fear() * 100.0)), x, y + 4 * row, size, amber(230))
-	DrawText("vacille: " + pl_reaction(), x, y + 5 * row, size, green(200))
+	DrawText("vacille: " + pl_reaction(), x, y + 5 * row, size, cream)
 	if pl_impact() > 0.0 { text_mid("touchdown " + str(int(pl_impact())) + " m/s", v.w / 2, 70 * u / 10, 30 * u / 10, amber(255)) }
 }

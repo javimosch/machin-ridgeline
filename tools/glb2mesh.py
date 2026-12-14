@@ -9,7 +9,7 @@ def rotate(q, v):
     tx, ty, tz = 2*(y*v[2]-z*v[1]), 2*(z*v[0]-x*v[2]), 2*(x*v[1]-y*v[0])
     return [v[0]+w*tx+y*tz-z*ty, v[1]+w*ty+z*tx-x*tz, v[2]+w*tz+x*ty-y*tx]
 
-def main(src, dst):
+def main(src, dst, ox=0, oy=0, oz=0):   # origin: moved to (0,0,0), game axes
     b = open(src, 'rb').read()
     n = struct.unpack('<I', b[12:16])[0]
     j = json.loads(b[20:20+n]); blob = b[28+n:]
@@ -36,7 +36,7 @@ def main(src, dst):
                     for s, q, t in chain:
                         v = [c+d for c, d in zip(rotate(q, [v[i]*s[i] for i in range(3)]), t)]
                         nn = rotate(q, nn)
-                    out.append(struct.pack('<9f', *v, *nn, *rgb))
+                    out.append(struct.pack('<9f', v[0] - float(ox), v[1] - float(oy), v[2] - float(oz), *nn, *rgb))
         for c in nd.get('children', []): walk(c, chain)
     for root in j['scenes'][j.get('scene', 0)]['nodes']: walk(root, [])
     open(dst, 'wb').write(struct.pack('<I', len(out)) + b''.join(out))

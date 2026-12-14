@@ -1,5 +1,5 @@
 // The ejected pilot (src/pilot: vacille's core on Jolt). No graphics here, so tests run it headless.
-extern "pilot" { header "pilot.h" link "pilot" link "Jolt" link "stdc++" link "m" link "pthread" fn pl_init(string) fn pl_reset() fn pl_eject(f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64) fn pl_patch_wanted() i32 fn pl_patch_cx() f64 fn pl_patch_cz() f64 fn pl_patch_height(i32, f64) fn pl_patch_apply() fn pl_step(f64, f64, i32, i32) fn pl_phase() i32 fn pl_x() f64 fn pl_y() f64 fn pl_z() f64 fn pl_heading() f64 fn pl_agl() f64 fn pl_vspeed() f64 fn pl_speed() f64 fn pl_health() f64 fn pl_impact() f64 fn pl_danger() f64 fn pl_slope() f64 fn pl_fear() f64 fn pl_reaction() string fn pl_reactions() i32 }
+extern "pilot" { header "pilot.h" link "pilot" link "Jolt" link "stdc++" link "m" link "pthread" fn pl_init(string) fn pl_reset() fn pl_eject(f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64) fn pl_patch_wanted() i32 fn pl_patch_cx() f64 fn pl_patch_cz() f64 fn pl_patch_height(i32, f64) fn pl_patch_apply() fn pl_step(f64, f64, i32, i32, f64) fn pl_phase() i32 fn pl_x() f64 fn pl_y() f64 fn pl_z() f64 fn pl_heading() f64 fn pl_agl() f64 fn pl_vspeed() f64 fn pl_speed() f64 fn pl_health() f64 fn pl_impact() f64 fn pl_danger() f64 fn pl_slope() f64 fn pl_fear() f64 fn pl_reaction() string fn pl_reactions() i32 }
 
 // the ground under him, sampled from the same function the landscape is drawn from
 func feed_pilot() {
@@ -22,18 +22,18 @@ func eject_from(c) {
 	feed_pilot()
 }
 
-func pilot_step(dt, turn, open, flare) {
+func pilot_step(dt, turn, open, brace, walk) {
 	feed_pilot()
-	pl_step(dt, turn, open, flare)
+	pl_step(dt, turn, open, brace, walk)
 }
 
-// the demo's and the tests' pilot: a flare just above the ground
-func auto_flare() (f) {
+// the demo's and the tests' pilot: haul on the risers just above the ground
+func auto_brace() (f) {
 	f = 0
-	if pl_phase() == 2 && pl_agl() < 7.0 { f = 1 }
+	if pl_phase() == 2 && pl_agl() < 4.5 { f = 1 }
 }
 
 func phase_name(p) (s) {
-	names := []string{"none", "falling", "canopy", "down", "getting up", "up", "dead", "in the water"}
+	names := []string{"none", "falling", "parachute", "down", "getting up", "on foot", "dead", "in the dinghy"}
 	s = names[p]
 }

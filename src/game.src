@@ -4,11 +4,21 @@ var ROUNDS = 200
 var BLASTS = 24
 var CEILING = 800.0
 var MUZZLE = 900.0
+var DEBRIS = 32
+var PUFFS = 480
+var PLANE = 1.3
+var LEFT = 1
+var RIGHT = 2
+var TAIL = 4
 
-type Craft struct { pos V3  f V3  u V3  speed float  hp float  cool float  down float }
+type Craft struct { pos V3  f V3  u V3  speed float  hp float  cool float  down float  wl float  wr float  tl float  lost int }
 type Round struct { pos V3  vel V3  life float  owner int }
 type Blast struct { pos V3  age float  size float }
-type Game struct { craft []Craft  rounds []Round  blasts []Blast  kills int  deaths int  shots int  hits int  time float  seed int  next int  nblast int  ejected int }
+// a part that came off: slot is the mesh it is drawn with
+type Debris struct { pos V3  vel V3  f V3  u V3  spin float  age float  slot int  live int }
+// smoke and flak: a dark puff that grows and thins
+type Puff struct { pos V3  age float  life float  size float }
+type Game struct { craft []Craft  rounds []Round  blasts []Blast  kills int  deaths int  shots int  hits int  time float  seed int  next int  nblast int  ejected int  debris []Debris  smoke []Puff  ndebris int  npuff int  tick int }
 type Input struct { pitch float  roll float  yaw float  throttle float  fire bool }
 
 func right_of(c) (r) { r = cross(c.f, c.u) }
@@ -24,14 +34,14 @@ func arrive(g, i) (g2) {
 	g, a := rand01(g)
 	g, h := rand01(g)
 	p := v3(2600.0 * sin(a * 6.2832), 420.0 + 250.0 * h, 2600.0 * cos(a * 6.2832))
-	g.craft[i] = Craft{p, unit3(v3(0.0 - p.x, 0.0, 0.0 - p.z)), v3(0.0, 1.0, 0.0), 80.0, 100.0, 1.0, 0.0}
+	g.craft[i] = Craft{p, unit3(v3(0.0 - p.x, 0.0, 0.0 - p.z)), v3(0.0, 1.0, 0.0), 80.0, 100.0, 1.0, 0.0, 30.0, 30.0, 30.0, 0}
 	g2 = g
 }
 
-func start_craft() (c) { c = Craft{v3(river_x(-2600.0), 190.0, -2600.0), v3(0.0, 0.0, 1.0), v3(0.0, 1.0, 0.0), 95.0, 100.0, 0.0, 0.0} }
+func start_craft() (c) { c = Craft{v3(river_x(-2600.0), 190.0, -2600.0), v3(0.0, 0.0, 1.0), v3(0.0, 1.0, 0.0), 95.0, 100.0, 0.0, 0.0, 30.0, 30.0, 30.0, 0} }
 
 func new_game(seed) (g) {
-	g = Game{[]Craft{}, []Round{}, []Blast{}, 0, 0, 0, 0, 0.0, seed, 0, 0, 0}
+	g = Game{[]Craft{}, []Round{}, []Blast{}, 0, 0, 0, 0, 0.0, seed, 0, 0, 0, []Debris{}, []Puff{}, 0, 0, 0}
 	i := 0
 	while i <= BANDITS {
 		g.craft = append(g.craft, start_craft())
@@ -45,6 +55,16 @@ func new_game(seed) (g) {
 	i = 0
 	while i < BLASTS {
 		g.blasts = append(g.blasts, Blast{v3(0.0, 0.0, 0.0), 99.0, 0.0})
+		i = i + 1
+	}
+	i = 0
+	while i < DEBRIS {
+		g.debris = append(g.debris, Debris{v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, 1.0, 0.0), 0.0, 0.0, 0, 0})
+		i = i + 1
+	}
+	i = 0
+	while i < PUFFS {
+		g.smoke = append(g.smoke, Puff{v3(0.0, 0.0, 0.0), 99.0, 1.0, 0.0})
 		i = i + 1
 	}
 	i = 1
@@ -119,7 +139,7 @@ func pilot(g, i, t) (in) {
 	if dist < 130.0 { dir = unit3(add(c.u, c.f)) }
 	in = steer(c, dir)
 	aim := dot(dir, c.f)
-	in.fire = aim > 0.9985 && dist < 700.0 && o.down <= 0.0
+	in.fire = aim > 0.9985 && dist < 700.0 && o.down <= 0.0 && o.lost == 0
 	if dist < 250.0 { in.throttle = 0.35 }
 	if dist > 900.0 { in.throttle = 1.0 }
 	danger, out := avoid(c)
@@ -134,7 +154,7 @@ func nearest_bandit(g) (best) {
 	bd := 1000000000.0
 	i := 1
 	while i <= BANDITS {
-		if g.craft[i].down <= 0.0 {
+		if g.craft[i].down <= 0.0 && g.craft[i].lost == 0 {
 			d := length(sub(g.craft[i].pos, g.craft[0].pos))
 			if d < bd {
 				bd = d
@@ -192,17 +212,190 @@ func seg_dist(p, a, b) (d) {
 	d = length(sub(p, add(a, scale(ab, t))))
 }
 
-func destroy(g, i) (g2) {
-	g = blast(g, g.craft[i].pos, 22.0)
+// turn v about a unit axis
+func rot(v, axis, a) (r) { r = add(add(scale(v, cos(a)), scale(cross(axis, v), sin(a))), scale(axis, dot(axis, v) * (1.0 - cos(a)))) }
+
+// mesh slots: the player's aircraft is 2..5 (body, left, right, tail), the others 6..9
+func slot_of(i) (s) {
+	s = 6
+	if i == 0 { s = 2 }
+}
+
+// throw one part off craft i
+func shed(g, i, bit) (g2) {
 	c := g.craft[i]
-	c.down = 3.0
-	c.hp = 0.0
-	g.craft[i] = c
+	r := right_of(c)
+	at := c.pos
+	kick := v3(0.0, 0.0, 0.0)
+	slot := slot_of(i)
+	spin := 4.0
+	if bit == LEFT {
+		at = sub(c.pos, scale(r, 3.0 * PLANE))
+		kick = scale(r, -12.0)
+		slot = slot + 1
+		spin = 7.0
+	} else if bit == RIGHT {
+		at = add(c.pos, scale(r, 3.0 * PLANE))
+		kick = scale(r, 12.0)
+		slot = slot + 2
+		spin = -7.0
+	} else if bit == TAIL {
+		at = sub(c.pos, scale(c.f, 4.2 * PLANE))
+		kick = scale(c.u, 8.0)
+		slot = slot + 3
+	}
+	g.debris[g.ndebris % DEBRIS] = Debris{at, add(scale(c.f, c.speed * 0.75), kick), c.f, c.u, spin, 0.0, slot, 1}
+	g.ndebris = g.ndebris + 1
+	g2 = g
+}
+
+func puff(g, pos, life, size) (g2) {
+	g.smoke[g.npuff % PUFFS] = Puff{pos, 0.0, life, size}
+	g.npuff = g.npuff + 1
+	g2 = g
+}
+
+func score(g, i) (g2) {
 	if i == 0 {
 		g.deaths = g.deaths + 1
 	} else {
 		g.kills = g.kills + 1
 	}
+	g2 = g
+}
+
+// a wing or the tail comes off: it is finished, and falls
+func break_off(g, i, bit) (g2) {
+	g = blast(g, g.craft[i].pos, 8.0)
+	g = shed(g, i, bit)
+	if g.craft[i].lost == 0 { g = score(g, i) }
+	c := g.craft[i]
+	c.lost = c.lost | bit
+	c.hp = 0.0
+	g.craft[i] = c
+	g2 = g
+}
+
+// where on the airframe a round landed, and what that does
+func strike(g, i, at, dmg) (g2) {
+	c := g.craft[i]
+	d := sub(at, c.pos)
+	side := dot(d, right_of(c))
+	along := dot(d, c.f)
+	part := 0
+	if side < -1.6 {
+		part = LEFT
+		c.wl = c.wl - dmg
+		c.hp = c.hp - dmg * 0.4
+	} else if side > 1.6 {
+		part = RIGHT
+		c.wr = c.wr - dmg
+		c.hp = c.hp - dmg * 0.4
+	} else if along < -2.5 {
+		part = TAIL
+		c.tl = c.tl - dmg
+		c.hp = c.hp - dmg * 0.4
+	} else {
+		c.hp = c.hp - dmg
+	}
+	g.craft[i] = c
+	gone := (part == LEFT && c.wl <= 0.0) || (part == RIGHT && c.wr <= 0.0) || (part == TAIL && c.tl <= 0.0)
+	if gone {
+		g = break_off(g, i, part)
+	} else if c.hp <= 0.0 {
+		g = destroy(g, i)
+	}
+	g2 = g
+}
+
+// no wing or no tail: nothing left to fly it with
+func tumble(c, dt) (c2) {
+	roll := 0.0
+	if (c.lost & LEFT) != 0 { roll = -5.0 }
+	if (c.lost & RIGHT) != 0 { roll = 5.0 }
+	drop := 0.5
+	if (c.lost & TAIL) != 0 { drop = 1.4 }
+	f := unit3(add(c.f, v3(0.0, 0.0 - drop * dt, 0.0)))
+	u := unit3(sub(c.u, scale(f, dot(c.u, f))))
+	c.f = f
+	c.u = unit3(rot(u, f, roll * dt))
+	c.speed = clampf(c.speed - (c.speed - 70.0) * 0.4 * dt, 40.0, 190.0)
+	c.pos = add(c.pos, scale(c.f, c.speed * dt))
+	c2 = c
+}
+
+func step_debris(g, dt) (g2) {
+	n := 0
+	while n < DEBRIS {
+		d := g.debris[n]
+		if d.live == 1 {
+			d.vel.y = d.vel.y - 9.81 * dt
+			d.vel = scale(d.vel, 1.0 - 0.7 * dt)
+			d.pos = add(d.pos, scale(d.vel, dt))
+			d.u = unit3(rot(d.u, d.f, d.spin * dt))
+			side := cross(d.f, d.u)
+			d.f = unit3(rot(d.f, side, d.spin * 0.35 * dt))
+			d.u = unit3(rot(d.u, side, d.spin * 0.35 * dt))
+			d.age = d.age + dt
+			ground := height(d.pos.x, d.pos.z)
+			if ground < 0.0 { ground = 0.0 }
+			if d.pos.y < ground || d.age > 20.0 { d.live = 0 }
+			g.debris[n] = d
+		}
+		n = n + 1
+	}
+	g2 = g
+}
+
+// smoke from the damaged, and flak over the valley
+func step_smoke(g, dt) (g2) {
+	n := 0
+	while n < PUFFS {
+		p := g.smoke[n]
+		p.age = p.age + dt
+		g.smoke[n] = p
+		n = n + 1
+	}
+	g.tick = g.tick + 1
+	if g.tick % 2 == 0 {
+		i := 0
+		while i <= BANDITS {
+			c := g.craft[i]
+			if c.down <= 0.0 && (c.hp < 55.0 || c.lost != 0) {
+				g = puff(g, sub(c.pos, scale(c.f, 6.0)), 2.5, 4.0)
+			}
+			i = i + 1
+		}
+	}
+	if g.tick % 45 == 0 && g.ejected == 0 {
+		c := g.craft[0]
+		g, a := rand01(g)
+		g, b := rand01(g)
+		g, e := rand01(g)
+		at := add(c.pos, scale(c.f, 250.0 + 500.0 * a))
+		at = add(at, add(scale(right_of(c), (b - 0.5) * 500.0), v3(0.0, (e - 0.5) * 200.0, 0.0)))
+		if at.y > height(at.x, at.z) + 40.0 {
+			g = blast(g, at, 4.0)
+			g = puff(g, at, 6.0, 7.0)
+		}
+	}
+	g2 = g
+}
+
+func destroy(g, i) (g2) {
+	g = blast(g, g.craft[i].pos, 22.0)
+	if g.craft[i].lost == 0 { g = score(g, i) }
+	// whatever is still on it flies apart
+	bit := 1
+	while bit <= TAIL {
+		if (g.craft[i].lost & bit) == 0 { g = shed(g, i, bit) }
+		bit = bit * 2
+	}
+	g = puff(g, g.craft[i].pos, 4.0, 12.0)
+	c := g.craft[i]
+	c.down = 3.0
+	c.hp = 0.0
+	g.craft[i] = c
 	g2 = g
 }
 
@@ -219,17 +412,19 @@ func step_rounds(g, dt) (g2) {
 				c := g.craft[i]
 				// the player's rounds hit bandits, theirs hit the player
 				foe := (r.owner == 0 && i > 0) || (r.owner > 0 && i == 0)
-				if foe && r.life > 0.0 && c.down <= 0.0 && seg_dist(c.pos, was, r.pos) < 7.0 {
+				if foe && r.life > 0.0 && c.down <= 0.0 && c.lost == 0 && seg_dist(c.pos, was, r.pos) < 7.0 {
 					r.life = 0.0
-					g = blast(g, r.pos, 3.0)
+					// the point of the round's path nearest the airframe
+					ab := sub(r.pos, was)
+					k := clampf(dot(sub(c.pos, was), ab) / (dot(ab, ab) + 0.000001), 0.0, 1.0)
+					at := add(was, scale(ab, k))
+					g = blast(g, at, 3.0)
+					dmg := 4.0
 					if r.owner == 0 {
 						g.hits = g.hits + 1
-						c.hp = c.hp - 12.5
-					} else {
-						c.hp = c.hp - 4.0
+						dmg = 12.5
 					}
-					g.craft[i] = c
-					if c.hp <= 0.0 { g = destroy(g, i) }
+					g = strike(g, i, at, dmg)
 				}
 				i = i + 1
 			}
@@ -267,10 +462,15 @@ func step(g, player, dt) (g2) {
 				agility = 0.62
 				in.throttle = in.throttle * 0.75
 			}
-			c = fly(c, in, dt, agility)
-			c.cool = c.cool - dt
-			g.craft[i] = c
-			if in.fire && c.cool <= 0.0 { g = fire(g, i) }
+			if c.lost != 0 {
+				c = tumble(c, dt)
+				g.craft[i] = c
+			} else {
+				c = fly(c, in, dt, agility)
+				c.cool = c.cool - dt
+				g.craft[i] = c
+				if in.fire && c.cool <= 0.0 { g = fire(g, i) }
+			}
 			ground := height(c.pos.x, c.pos.z)
 			if ground < 0.0 { ground = 0.0 }
 			if c.pos.y < ground + 3.0 { g = destroy(g, i) }
@@ -278,6 +478,8 @@ func step(g, player, dt) (g2) {
 		i = i + 1
 	}
 	g = step_rounds(g, dt)
+	g = step_debris(g, dt)
+	g = step_smoke(g, dt)
 	i = 0
 	while i < BLASTS {
 		b := g.blasts[i]

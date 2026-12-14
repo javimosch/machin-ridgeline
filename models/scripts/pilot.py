@@ -1,8 +1,9 @@
 # The pilot, in a T pose for ossature: facing forma -y (glTF +Z), arms along x, feet on z=0, about 1.78 m.
-suit = 'mat("suit", color=(0.82,0.40,0.10), roughness=0.8)'
+suit = 'mat("suit", color=(0.36,0.22,0.11), roughness=0.85)'
+vest = 'mat("maewest", color=(0.90,0.62,0.05), roughness=0.8)'
 dark = 'mat("boot", color=(0.09,0.09,0.11), roughness=0.7)'
 skin = 'mat("skin", color=(0.80,0.58,0.45), roughness=0.7)'
-helm = 'mat("helmet", color=(0.86,0.86,0.82), metallic=0.2, roughness=0.35)'
+helm = 'mat("helmet", color=(0.16,0.09,0.05), roughness=0.7)'
 visor = 'mat("visor", color=(0.08,0.10,0.16), metallic=0.8, roughness=0.1)'
 gear = 'mat("gear", color=(0.22,0.27,0.18), roughness=0.9)'
 def loft(name, sections, mat):   # (z, half width x, half depth y, centre x, centre y)
@@ -16,7 +17,8 @@ L = [loft('torso', [(0.90,.15,.10,0,0), (1.05,.14,.095,0,0), (1.25,.17,.11,0,0),
      f'head = sphere(0.105) | move(0, -0.005, 1.65) | {skin}',
      f'helm = sphere(0.135) | scale(1,1.05,1) | move(0, 0.012, 1.675) | {helm}',
      f'visor = box(0.17, 0.04, 0.065, at=(0, -0.125, 1.665)) | {visor}',
-     f'vest = box(0.31, 0.25, 0.22, at=(0, 0, 1.27)) | {gear}',
+     f'vest = box(0.33, 0.26, 0.24, at=(0, -0.005, 1.29)) | {vest}',
+     f'goggles = box(0.19, 0.035, 0.035, at=(0, -0.122, 1.725)) | {gear}',
      f'pack = box(0.28, 0.12, 0.36, at=(0, 0.16, 1.24)) | {gear}',
      f'belt = box(0.31, 0.22, 0.06, at=(0, 0, 0.97)) | {dark}']
 for s, n in ((1, "l"), (-1, "r")):
