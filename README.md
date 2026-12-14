@@ -16,7 +16,7 @@ the enemy pilots, who still see and shoot through it.
 Where a round lands matters. Three hits take a wing or the tail off; the aircraft then rolls and dives, and the
 part falls away. A damaged aircraft trails smoke. Lose a wing above 40 m and you bail out by yourself.
 
-## Bailing out (a spike: vacille outside Godot)
+## Bailing out (a spike: vacille outside Godot; needs vacille)
 **E** bails out. You fall, the round canopy opens (Space pulls it sooner), and you hang from it:
 
 | Where | Keys |
@@ -31,8 +31,9 @@ up if he is not too hurt. The sea puts him in a dinghy.
 
 The pilot is modelled with forma, rigged with ossature and moved by elan. While he falls, and on a hard
 arrival, he is vacille's character: its engine-free core (`src/core/`) on raw Jolt, in `src/pilot/pilot.cpp`.
-vacille is private, so **this part builds only where it is checked out** (`VACILLE`, `JOLT`, `JOLT_LIB` in
-`build-pilot.sh`).
+vacille is a private project, so **a public clone builds without this part**: `build.sh` says so, the game
+flies and fights as above, and there is no bailing out. With vacille and a built Jolt, point `VACILLE`, `JOLT`
+and `JOLT_LIB` at them (`build-pilot.sh`).
 
 What the spike found:
 - **Works as is:** `World` is a small interface (about 110 lines on Jolt, angles need no sign flip), `Skin`
@@ -47,7 +48,7 @@ What the spike found:
 Not tested by hand: steering, bracing, walking, paddling and Enter (the same code paths run headless).
 
 ## Run
-Needs `machin`, a C compiler, OpenGL 3.3 and the OpenGL and X11 development headers.
+Needs [`machin`](https://github.com/javimosch/machin), a C and C++ compiler, OpenGL 3.3 and the OpenGL and X11 development headers.
 
 ```sh
 ./build.sh                                        # fetches raylib 5.0 into vendor/ on first run
@@ -79,3 +80,9 @@ Run from the repo root, or set `RIDGELINE_DATA` to it.
 - Sea: the wave simulation of [machin-ocean](https://github.com/javimosch/machin-ocean), whose compute shaders
   come unchanged from [directed-ocean](https://github.com/directed-games/directed-ocean) (MIT, see `LICENSE`).
 - Clouds: the noise volume of [machin-clouds](https://github.com/javimosch/machin-clouds).
+
+## Notices
+The pilot's animation clips (in `models/pilot.skin`) were generated with elan, which drives NVIDIA's MotionBricks
+SOMA model; the joint frames they rest on come from MotionBricks, Copyright (c) 2026 NVIDIA CORPORATION &
+AFFILIATES, [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/), changed by retargeting to this pilot.
+The aircraft, pilot and cockpit meshes are our own forma scripts' output.

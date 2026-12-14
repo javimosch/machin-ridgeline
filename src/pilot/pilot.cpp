@@ -583,6 +583,7 @@ Pilot *P = nullptr;
 
 extern "C" {
 
+int pl_available(void) { return 1; }
 void pl_init(const char *path) {
     RegisterDefaultAllocator();
     Factory::sInstance = new Factory();

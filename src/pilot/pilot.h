@@ -8,6 +8,7 @@ extern "C" {
 enum { PL_NONE, PL_FALL, PL_CHUTE, PL_DOWN, PL_RISE, PL_UP, PL_DEAD, PL_WATER };
 #define PL_PATCH 64         // height samples per side
 #define PL_CELL 3.0         // metres between them
+int pl_available(void);       // 0 in a build without vacille (stub.c): there is no bailing out
 void pl_init(const char* skin_path);
 void pl_reset(void);
 // from an aircraft: position, forward, up, velocity

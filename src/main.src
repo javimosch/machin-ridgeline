@@ -265,6 +265,7 @@ func main() {
 		cam := start_cam(g.craft[0])
 		cam.first = o.first
 		if o.eject >= 0.0 {
+			if pl_available() == 0 { die("this build has no pilot (it needs vacille): --eject is not available") }
 			g.ejected = 1
 			// over the river, slow and low
 			if o.ditch == 1 {
@@ -343,7 +344,7 @@ func main() {
 			hit_off := before.lost == 0 && g.craft[0].lost != 0
 			// the handle: E, or by itself when shot down with height to spare
 			shot_down := before.down <= 0.0 && (g.craft[0].down > 0.0 || hit_off) && before.pos.y - height(before.pos.x, before.pos.z) > 40.0
-			if g.ejected == 0 && ((IsKeyPressed(69) && before.down <= 0.0) || shot_down) {
+			if g.ejected == 0 && pl_available() != 0 && ((IsKeyPressed(69) && before.down <= 0.0) || shot_down) {
 				g.ejected = 1
 				eject_from(before)
 				view := cam.first
@@ -353,6 +354,7 @@ func main() {
 				println("ejected at " + str(int(before.pos.y)) + " m")
 			}
 			keys := "arrows fly  A D yaw  W S throttle  SPACE fire  E bail out  C cockpit  P autopilot"
+			if pl_available() == 0 { keys = "arrows fly  A D yaw  W S throttle  SPACE fire  C cockpit  P autopilot" }
 			if g.ejected == 1 {
 				open := 0
 				if IsKeyDown(32) { open = 1 }

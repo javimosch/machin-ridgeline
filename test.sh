@@ -12,4 +12,4 @@ timeout 25 build/sim
 ./build-pilot.sh
 "$MACHIN" encode src/world.src src/game.src src/pilot.src tests/eject_test.src > build/eject.mfl
 "$MACHIN" build build/eject.mfl -o build/eject_test --cflags "-I$PWD/src/pilot" --ldflags "-L$PWD/build"
-timeout 25 build/eject_test
+if [ -f "${VACILLE:-$HOME/ai/vacille}/src/core/character.h" ]; then timeout 25 build/eject_test; else echo "no vacille: ejection tests skipped"; fi
