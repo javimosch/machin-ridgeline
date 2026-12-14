@@ -10,6 +10,7 @@
 static struct {
     GLuint sky, land, sea, model, glow, noise, empty, land_vao;
     int land_count;
+    GLuint low, blit, depth_tex, depth_fbo, low_tex, low_fbo; int low_w, low_h;
     GLuint model_vao[SC_MODELS]; int model_count[SC_MODELS];
     float eye[3], right[3], up[3], fwd[3], tanv, aspect, time;
 } sc;
@@ -38,7 +39,7 @@ static GLuint sc_program(const char* dir, const char* vs, const char* fs) {
 }
 static inline void sc_init(const char* dir, void* noise, int size) {
     sc.sky = sc_program(dir, "sky.vs", "sky.fs"); sc.land = sc_program(dir, "land.vs", "land.fs");
-    sc.sea = sc_program(dir, "sea.vs", "sea.fs"); sc.model = sc_program(dir, "model.vs", "model.fs");
+    sc.sea = sc_program(dir, "sea.vs", "sea.fs"); sc.low = sc_program(dir, "low.vs", "low.fs"); sc.blit = sc_program(dir, "low.vs", "blit.fs"); sc.model = sc_program(dir, "model.vs", "model.fs");
     sc.glow = sc_program(dir, "glow.vs", "glow.fs");
     glGenTextures(1, &sc.noise); glBindTexture(GL_TEXTURE_3D, sc.noise);
     glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, size, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, noise);
@@ -133,6 +134,44 @@ static inline void sc_glow(double ax, double ay, double az, double bx, double by
     glUniform1f(LOC(p, "uSmoke"), 0);
     glBindVertexArray(sc.empty); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+}
+// the low clouds, over everything solid drawn so far. Marched at half size; the window's depth is resolved
+// into a texture first (it is multisampled, so it cannot be sampled or copied directly).
+static inline void sc_low_clouds(int width, int height) {
+    if (sc.low_w != width || sc.low_h != height) {
+        if (!sc.depth_fbo) { glGenFramebuffers(1, &sc.depth_fbo); glGenFramebuffers(1, &sc.low_fbo); glGenTextures(1, &sc.depth_tex); glGenTextures(1, &sc.low_tex); }
+        GLint depth_bits = 24, stencil_bits = 0;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH, GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE, &depth_bits);
+        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &stencil_bits);
+        glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, sc.depth_tex);
+        if (stencil_bits) glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, width, height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, 0);
+        else glTexImage2D(GL_TEXTURE_2D, 0, depth_bits == 16 ? GL_DEPTH_COMPONENT16 : GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, 0);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, sc.depth_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, stencil_bits ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, sc.depth_tex, 0);
+        glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE);
+        glBindTexture(GL_TEXTURE_2D, sc.low_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width / 2, height / 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, sc.low_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sc.low_tex, 0);
+        sc.low_w = width; sc.low_h = height;
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sc.depth_fbo);
+    glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, sc.low_fbo); glViewport(0, 0, width / 2, height / 2);
+    glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT);
+    sc_use(sc.low);
+    oc_bind(0, GL_TEXTURE_3D, sc.noise); oc_bind(2, GL_TEXTURE_2D, sc.depth_tex);
+    glUniform1i(LOC(sc.low, "uNoise"), 0); glUniform1i(LOC(sc.low, "uDepth"), 2);
+    glBindVertexArray(sc.empty); glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, width, height);
+    glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(sc.blit); oc_bind(2, GL_TEXTURE_2D, sc.low_tex); glUniform1i(LOC(sc.blit, "uImage"), 2);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); glActiveTexture(GL_TEXTURE0);
 }
 // a dark, soft puff: smoke and flak cover what is behind them, they do not add light
 static inline void sc_smoke(double x, double y, double z, double radius, double a) {

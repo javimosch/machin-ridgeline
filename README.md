@@ -7,6 +7,11 @@ A small Second World War air-combat game over a mountain island, written in [mac
 menus or missions. Tested only on Linux x86-64 with Intel graphics. Aircraft, markings, art and code are
 original, apart from the reuse listed below; it is period flavour, not a simulation.
 
+You fly it from behind and a little above, with the gunsight where the guns converge (450 m ahead); **C**
+moves into the cockpit. A layer of low cumulus, after [machin-clouds](https://github.com/javimosch/machin-clouds),
+lies between about 360 and 620 m: duck under it, climb through it or lose someone in it. It hides nothing from
+the enemy pilots, who still see and shoot through it.
+
 ## Damage
 Where a round lands matters. Three hits take a wing or the tail off; the aircraft then rolls and dives, and the
 part falls away. A damaged aircraft trails smoke. Lose a wing above 40 m and you bail out by yourself.
@@ -59,12 +64,13 @@ Run from the repo root, or set `RIDGELINE_DATA` to it.
 | W / S | throttle |
 | space | fire |
 | E | bail out |
+| C | cockpit view / chase view |
 | P | autopilot |
 
 ## Layout
 - `src/world.src`, `src/game.src`: terrain, flight, guns, enemy pilots. No graphics, so tests run them headless.
 - `src/hud.src`: gunsight and instruments.
-- `src/scene_gl.h`, `src/shaders/`: sky with clouds, land, sea, meshes, tracers.
+- `src/scene_gl.h`, `src/shaders/`: sky, low clouds, land, sea, meshes, tracers.
 - `models/scripts/`: the aircraft, pilot and cockpit as [forma](https://www.npmjs.com/package/forma-3d) scripts. The
   committed `models/*.mesh` and `pilot.skin` are built from them by `tools/planes.sh` and `tools/pilot.sh`; neither
   is needed to build the game.

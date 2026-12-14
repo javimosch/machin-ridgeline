@@ -1,10 +1,11 @@
 extern "raylib" { header "raylib.h" link "raylib" link "GL" link "m" link "pthread" link "dl" link "rt" link "X11" cstruct Image {} cstruct Color { r u8 g u8 b u8 a u8 } fn SetConfigFlags(i32) fn SetTraceLogLevel(i32) fn InitWindow(i32, i32, string) fn DrawText(string, i32, i32, i32, Color) fn MeasureText(string, i32) i32 fn DrawLine(i32, i32, i32, i32, Color) fn DrawCircle(i32, i32, f32, Color) fn DrawCircleLines(i32, i32, f32, Color) fn DrawRectangle(i32, i32, i32, i32, Color) fn DrawRectangleLines(i32, i32, i32, i32, Color) fn IsWindowReady() bool fn CloseWindow() fn SetTargetFPS(i32) fn WindowShouldClose() bool fn BeginDrawing() fn EndDrawing() fn GetRenderWidth() i32 fn GetRenderHeight() i32 fn GetFrameTime() f32 fn GetFPS() i32 fn IsKeyPressed(i32) bool fn IsKeyDown(i32) bool fn LoadImageFromScreen() Image fn ExportImage(Image, string) bool fn UnloadImage(Image) }
 
-extern "scene" { header "scene_gl.h" fn sc_init(string, ptr, i32) fn sc_sea_init(string, ptr, i32) fn sc_land(ptr, i32, f64) fn sc_model(string, string, i32) i32 fn sc_vec(i32, f64, f64, f64) fn sc_world(i32, i32, f64, f64) fn sc_draw_model(i32, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, i32) fn sc_glow(f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64) fn sc_smoke(f64, f64, f64, f64, f64) fn sc_near() fn sc_draw_pilot() fn sc_end() fn sc_flush() fn oc_sea_state(ptr, i32) fn oc_step(f64, f64, f64, f64) fn oc_error() i32 fn oc_renderer() string }
+extern "scene" { header "scene_gl.h" fn sc_init(string, ptr, i32) fn sc_sea_init(string, ptr, i32) fn sc_land(ptr, i32, f64) fn sc_model(string, string, i32) i32 fn sc_vec(i32, f64, f64, f64) fn sc_world(i32, i32, f64, f64) fn sc_draw_model(i32, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, i32) fn sc_glow(f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64) fn sc_smoke(f64, f64, f64, f64, f64) fn sc_low_clouds(i32, i32) fn sc_near() fn sc_draw_pilot() fn sc_end() fn sc_flush() fn oc_sea_state(ptr, i32) fn oc_step(f64, f64, f64, f64) fn oc_error() i32 fn oc_renderer() string }
 
-type Cam struct { eye V3  dir V3 }
+// dir and eye follow the bailed-out pilot; first is the cockpit view in the aircraft
+type Cam struct { eye V3  dir V3  first int }
 
-type Opts struct { shot string  width int  height int  ditch int  walk float  eject float  demo float  seed int  data string }
+type Opts struct { shot string  width int  height int  first int  ditch int  walk float  eject float  demo float  seed int  data string }
 
 func die(msg) {
 	println(msg)
@@ -92,7 +93,7 @@ func chase(cam, dt) (cam2) {
 	cam2 = cam
 }
 
-func start_cam(c) (cam) { cam = Cam{c.pos, unit3(v3(c.f.x, 0.0, c.f.z))} }
+func start_cam(c) (cam) { cam = Cam{c.pos, unit3(v3(c.f.x, 0.0, c.f.z)), 0} }
 
 func render(g, cam, sea_time) {
 	c := g.craft[0]
@@ -107,6 +108,16 @@ func render(g, cam, sea_time) {
 		right := unit3(cross(ahead, v3(0.0, 1.0, 0.0)))
 		v = View{cam.eye, right, cross(right, ahead), ahead, w, h, tan(fov / 2.0)}
 	}
+	// from behind and a little above, rolling with her
+	if g.ejected == 0 && cam.first == 0 {
+		eye := add(sub(c.pos, scale(c.f, 19.0)), scale(c.u, 5.0))
+		ground := drawn_height(eye.x, eye.z)
+		if ground < 0.0 { ground = 0.0 }
+		if eye.y < ground + 2.0 { eye.y = ground + 2.0 }
+		ahead := unit3(sub(add(c.pos, scale(c.f, 60.0)), eye))
+		right := unit3(cross(ahead, c.u))
+		v = View{eye, right, cross(right, ahead), ahead, w, h, tan(fov / 2.0)}
+	}
 	set_vec(0, v.eye)
 	set_vec(1, v.right)
 	set_vec(2, v.up)
@@ -114,7 +125,7 @@ func render(g, cam, sea_time) {
 	sc_world(w, h, fov, sea_time)
 	i := 1
 	// his own aircraft, going down without him
-	if g.ejected == 1 && c.down <= 0.0 { plane(c, 0, sea_time) }
+	if (g.ejected == 1 || cam.first == 0) && c.down <= 0.0 { plane(c, 0, sea_time) }
 	while i <= BANDITS {
 		if g.craft[i].down <= 0.0 { plane(g.craft[i], i, sea_time) }
 		i = i + 1
@@ -125,12 +136,16 @@ func render(g, cam, sea_time) {
 		if d.live == 1 { model(d.slot, d.pos, d.f, d.u, PLANE, 0) }
 		i = i + 1
 	}
+	if g.ejected == 1 { sc_draw_pilot() }
+	sc_low_clouds(w, h)
 	i = 0
 	while i < PUFFS {
 		p := g.smoke[i]
 		if p.age < p.life {
 			k := p.age / p.life
-			sc_smoke(p.pos.x, p.pos.y, p.pos.z, p.size * (0.5 + k * 1.3), 0.7 * (1.0 - k))
+			// thinned near the eye, or your own smoke blinds the chase view
+			near := clampf((length(sub(p.pos, v.eye)) - 10.0) / 30.0, 0.0, 1.0)
+			sc_smoke(p.pos.x, p.pos.y, p.pos.z, p.size * (0.5 + k * 1.3), 0.7 * (1.0 - k) * near)
 		}
 		i = i + 1
 	}
@@ -159,13 +174,14 @@ func render(g, cam, sea_time) {
 		i = i + 1
 	}
 	if g.ejected == 1 {
-		sc_draw_pilot()
 		sc_end()
 		eject_hud(v)
 	} else {
-		sc_near()
-		// the cockpit rides with the camera
-		model(1, v.eye, c.f, c.u, 1.0, 1)
+		if cam.first == 1 {
+			sc_near()
+			// the cockpit rides with the camera
+			model(1, v.eye, c.f, c.u, 1.0, 1)
+		}
 		sc_end()
 		hud(g, v)
 	}
@@ -178,15 +194,20 @@ func axis(plus, minus) (x) {
 }
 
 func parse_args() (o) {
-	o = Opts{"", 1280, 720, 0, 0.0, -1.0, 0.0, 7, env("RIDGELINE_DATA")}
+	o = Opts{"", 1280, 720, 0, 0, 0.0, -1.0, 0.0, 7, env("RIDGELINE_DATA")}
 	if o.data == "" { o.data = "." }
 	a := args()
 	i := 1
 	while i < len(a) {
 		k := a[i]
 		if k == "--help" {
-			println("machin-ridgeline [--seed N] [--size WxH] [--shot FILE [--demo SECONDS] [--eject SECONDS [--walk SECONDS] [--ditch]]]\nkeys: arrows pitch and roll, A D yaw, W S throttle, space fire, E bail out, P autopilot, Esc quit\nparachute: left right steer, space ripcord, down haul on the risers\non foot or in the dinghy: up walk or paddle, shift run, left right turn, Enter fly again")
+			println("machin-ridgeline [--seed N] [--size WxH] [--shot FILE [--cockpit] [--demo SECONDS] [--eject SECONDS [--walk SECONDS] [--ditch]]]\nkeys: arrows pitch and roll, A D yaw, W S throttle, space fire, E bail out, C cockpit view, P autopilot, Esc quit\nparachute: left right steer, space ripcord, down haul on the risers\non foot or in the dinghy: up walk or paddle, shift run, left right turn, Enter fly again")
 			exit(0)
+		}
+		if k == "--cockpit" {
+			o.first = 1
+			i = i + 1
+			continue
 		}
 		if k == "--ditch" {
 			o.ditch = 1
@@ -242,6 +263,7 @@ func main() {
 			k = k + 1
 		}
 		cam := start_cam(g.craft[0])
+		cam.first = o.first
 		if o.eject >= 0.0 {
 			g.ejected = 1
 			// over the river, slow and low
@@ -311,6 +333,7 @@ func main() {
 		t = t + dt
 		arena {
 			if IsKeyPressed(80) { auto = !auto }
+			if IsKeyPressed(67) { cam.first = 1 - cam.first }
 			throttle = clampf(throttle + axis(87, 83) * dt * 0.6, 0.0, 1.0)
 			// down arrow pulls the nose up, like a stick
 			in := Input{axis(264, 265), axis(262, 263), axis(68, 65), throttle, IsKeyDown(32)}
@@ -323,11 +346,13 @@ func main() {
 			if g.ejected == 0 && ((IsKeyPressed(69) && before.down <= 0.0) || shot_down) {
 				g.ejected = 1
 				eject_from(before)
+				view := cam.first
 				cam = chase(start_cam(before), 1.0)
+				cam.first = view
 				was = 0
 				println("ejected at " + str(int(before.pos.y)) + " m")
 			}
-			keys := "arrows fly  A D yaw  W S throttle  SPACE fire  E bail out  P autopilot"
+			keys := "arrows fly  A D yaw  W S throttle  SPACE fire  E bail out  C cockpit  P autopilot"
 			if g.ejected == 1 {
 				open := 0
 				if IsKeyDown(32) { open = 1 }

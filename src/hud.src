@@ -84,15 +84,19 @@ func hud(g, v) {
 	u := v.h * 10 / 720
 	cx := v.w / 2
 	cy := v.h / 2
-	// the reflector sight: a lit ring and pip on its glass, ring width a wingspan at 250 m
+	// the gunsight sits where the guns converge, 450 m ahead: the middle of the screen from the cockpit,
+	// a little above it from behind
+	sx, sy, sok := screen(v, add(c.pos, scale(c.f, 450.0)))
 	ring := 46 * u / 10
 	amberish := Color{255, 190, 80, 215}
-	DrawCircleLines(cx, cy, float(ring), amberish)
-	DrawCircleLines(cx, cy, float(ring) - 1.0, amberish)
-	DrawCircle(cx, cy, 2.5, amberish)
-	line(cx - ring - 22 * u / 10, cy, cx - ring + 8 * u / 10, cy, amberish)
-	line(cx + ring - 8 * u / 10, cy, cx + ring + 22 * u / 10, cy, amberish)
-	line(cx, cy + ring - 8 * u / 10, cx, cy + ring + 22 * u / 10, amberish)
+	if sok && c.down <= 0.0 {
+		DrawCircleLines(sx, sy, float(ring), amberish)
+		DrawCircleLines(sx, sy, float(ring) - 1.0, amberish)
+		DrawCircle(sx, sy, 2.5, amberish)
+		line(sx - ring - 22 * u / 10, sy, sx - ring + 8 * u / 10, sy, amberish)
+		line(sx + ring - 8 * u / 10, sy, sx + ring + 22 * u / 10, sy, amberish)
+		line(sx, sy + ring - 8 * u / 10, sx, sy + ring + 22 * u / 10, amberish)
+	}
 
 	// an enemy out of view is called: an arrow toward the nearest
 	near := nearest_bandit(g)
