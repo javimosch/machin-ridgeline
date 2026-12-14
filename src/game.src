@@ -8,7 +8,7 @@ var MUZZLE = 900.0
 type Craft struct { pos V3  f V3  u V3  speed float  hp float  cool float  down float }
 type Round struct { pos V3  vel V3  life float  owner int }
 type Blast struct { pos V3  age float  size float }
-type Game struct { craft []Craft  rounds []Round  blasts []Blast  kills int  deaths int  shots int  hits int  time float  seed int  next int  nblast int }
+type Game struct { craft []Craft  rounds []Round  blasts []Blast  kills int  deaths int  shots int  hits int  time float  seed int  next int  nblast int  ejected int }
 type Input struct { pitch float  roll float  yaw float  throttle float  fire bool }
 
 func right_of(c) (r) { r = cross(c.f, c.u) }
@@ -31,7 +31,7 @@ func arrive(g, i) (g2) {
 func start_craft() (c) { c = Craft{v3(river_x(-2600.0), 190.0, -2600.0), v3(0.0, 0.0, 1.0), v3(0.0, 1.0, 0.0), 95.0, 100.0, 0.0, 0.0} }
 
 func new_game(seed) (g) {
-	g = Game{[]Craft{}, []Round{}, []Blast{}, 0, 0, 0, 0, 0.0, seed, 0, 0}
+	g = Game{[]Craft{}, []Round{}, []Blast{}, 0, 0, 0, 0, 0.0, seed, 0, 0, 0}
 	i := 0
 	while i <= BANDITS {
 		g.craft = append(g.craft, start_craft())
@@ -247,7 +247,7 @@ func step(g, player, dt) (g2) {
 	i := 0
 	while i <= BANDITS {
 		c := g.craft[i]
-		if c.down > 0.0 {
+		if c.down > 0.0 && !(i == 0 && g.ejected == 1) {
 			c.down = c.down - dt
 			g.craft[i] = c
 			if c.down <= 0.0 {
@@ -257,9 +257,11 @@ func step(g, player, dt) (g2) {
 					g = arrive(g, i)
 				}
 			}
-		} else {
+		} else if c.down <= 0.0 {
 			in := player
 			agility := 1.0
+			// nobody aboard: it rolls off and dives
+			if i == 0 && g.ejected == 1 { in = Input{-0.12, 0.25, 0.0, 0.0, false} }
 			if i > 0 {
 				in = pilot(g, i, 0)
 				agility = 0.62

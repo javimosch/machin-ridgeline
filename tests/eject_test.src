@@ -1,0 +1,36 @@
+// Ejections over different ground, headless: what vacille, the canopy and the terrain do with him.
+func drop(label, x, z, agl, speed, flare, dive) (p) {
+	ground := height(x, z)
+	if ground < 0.0 { ground = 0.0 }
+	f3 := unit3(v3(0.0, 0.0 - dive, 1.0))
+	c := Craft{v3(x, ground + agl, z), f3, unit3(v3(0.0, 1.0, dive)), speed, 100.0, 0.0, 0.0}
+	eject_from(c)
+	t := 0.0
+	worst := 0.0
+	touch := 0.0
+	while t < 120.0 && pl_phase() != 5 && pl_phase() != 6 {
+		arena {
+			f := 0
+			if flare == 1 { f = auto_flare() }
+			pilot_step(1.0 / 60.0, 0.0, 0, f)
+		}
+		if pl_danger() > worst { worst = pl_danger() }
+		if pl_impact() > 0.0 && touch == 0.0 { touch = t }
+		if (pl_phase() == 7 && t > touch + 6.0) || (pl_phase() == 3 && touch > 0.0 && t > touch + 8.0) { break }
+		if int(t * 60.0) % 600 == 0 && env("TRACE") != "" { println("  t " + str(int(t)) + " " + phase_name(pl_phase()) + " agl " + str(int(pl_agl())) + " vy " + str(int(pl_vspeed())) + " speed " + str(int(pl_speed()))) }
+		t = t + 1.0 / 60.0
+	}
+	println(label + ": touched at " + str(int(touch)) + " s, " + str(int(pl_impact() * 10.0)) + " dm/s, slope " + str(int(pl_slope() * 100.0)) + "%, danger " + str(int(worst * 100.0)) + ", reactions " + str(pl_reactions()) + ", at " + str(int(pl_x())) + "," + str(int(pl_z())) + " ground " + str(int(height(pl_x(), pl_z()))) + ", health " + str(int(pl_health())) + " -> " + phase_name(pl_phase()) + " after " + str(int(t)) + " s")
+	p = pl_phase()
+}
+
+func main() {
+	pl_init("models/pilot.skin")
+	side := river_x(0.0) + 500.0
+	plain := drop("250 m, no flare", side, 0.0, 250.0, 95.0, 0, 0.0)
+	flared := drop("250 m, flared", side, 0.0, 250.0, 95.0, 1, 0.0)
+	low := drop("10 m, too low", side, 0.0, 10.0, 95.0, 0, 0.0)
+	water := drop("into the river", river_x(150.0) - 40.0, 0.0, 120.0, 20.0, 0, 0.0)
+	dive := drop("diving at 60 m", side, 0.0, 60.0, 120.0, 0, 1.2)
+	if plain != 5 || flared != 5 || water != 7 || dive == 5 { exit(1) }
+}

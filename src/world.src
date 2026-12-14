@@ -64,3 +64,25 @@ func height(x, z) (h) {
 	island := 1.0 - ramp(3300.0, 4500.0, sqrt(x * x + z * z))
 	h = -25.0 + (30.0 + sum * sum * 900.0) * valley * island + sum * 45.0 * island - (1.0 - island) * 40.0
 }
+
+// the ground as it is drawn: the 25 m triangles of the landscape mesh (main.src), which the pilot stands on
+func drawn_height(x, z) (y) {
+	step := 9600.0 / 384.0
+	gx := (x + 4800.0) / step
+	gz := (z + 4800.0) / step
+	i := int(gx)
+	k := int(gz)
+	fx := gx - float(i)
+	fz := gz - float(k)
+	x0 := float(i) * step - 4800.0
+	z0 := float(k) * step - 4800.0
+	b := height(x0 + step, z0)
+	c := height(x0, z0 + step)
+	if fx + fz <= 1.0 {
+		a := height(x0, z0)
+		y = a + (b - a) * fx + (c - a) * fz
+	} else {
+		d := height(x0 + step, z0 + step)
+		y = d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+	}
+}

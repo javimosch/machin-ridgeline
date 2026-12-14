@@ -1,0 +1,13 @@
+# hanging under a canopy: hands up on the risers, legs a little forward, knees soft
+root 0 0 0.9
+LeftArm side 150
+RightArm side 150
+LeftArm fwd 15
+RightArm fwd 15
+LeftForeArm fwd 35
+RightForeArm fwd 35
+LeftLeg fwd 22
+RightLeg fwd 16
+LeftShin fwd -30
+RightShin fwd -22
+Spine1 fwd 4

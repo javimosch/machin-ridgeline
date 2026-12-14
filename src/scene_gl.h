@@ -4,6 +4,7 @@
 #include "ocean_gl.h"      // machin-ocean's compute passes; only oc_init, oc_sea_state, oc_step and oc.detail are used
 #include <string.h>
 #include <math.h>
+#include "pilot/pilot.h"
 
 #define SC_MODELS 4
 static struct {
@@ -131,6 +132,33 @@ static inline void sc_glow(double ax, double ay, double az, double bx, double by
     glUniform4f(LOC(p, "uColor"), r, g, b, a);
     glBindVertexArray(sc.empty); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+}
+// the ejected pilot, his canopy and risers: rebuilt each frame by src/pilot
+static void sc_stream(const float* data, int count, int primitive) {
+    static GLuint vao, vbo;
+    if (!vao) {
+        glGenVertexArrays(1, &vao); glGenBuffers(1, &vbo); glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        for (int a = 0; a < 3; a++) { glEnableVertexAttribArray(a); glVertexAttribPointer(a, 3, GL_FLOAT, GL_FALSE, 36, (void*)(size_t)(a * 12)); }
+    }
+    glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, (size_t)count * 36, data, GL_STREAM_DRAW);
+    glDrawArrays(primitive, 0, count);
+}
+static inline void sc_draw_pilot(void) {
+    int n = 0, lines = 0; const float* mesh = pl_mesh(&n); const float* l = pl_lines(&lines);
+    if (!n) return;
+    GLuint p = sc.model; sc_use(p);
+    glUniform3f(LOC(p, "uPos"), pl_ox(), 0, pl_oz()); glUniform3f(LOC(p, "uX"), 1, 0, 0); glUniform3f(LOC(p, "uY"), 0, 1, 0);
+    glUniform3f(LOC(p, "uZ"), 0, 0, 1); glUniform1f(LOC(p, "uScale"), 1); glUniform1f(LOC(p, "uInside"), 0);
+    sc_stream(mesh, n, GL_TRIANGLES);
+    static float wire[64 * 18];
+    if (lines > 64) lines = 64;
+    for (int i = 0; i < lines * 2; i++) {
+        float* v = wire + i * 9;
+        memcpy(v, l + i * 3, 12); v[3] = 0; v[4] = 1; v[5] = 0; v[6] = v[7] = v[8] = 0.015f;
+    }
+    if (lines) sc_stream(wire, lines * 2, GL_LINES);
+    glBindVertexArray(0);
 }
 // the cockpit is drawn over everything
 static inline void sc_near(void) { glDepthMask(GL_TRUE); glClear(GL_DEPTH_BUFFER_BIT); }

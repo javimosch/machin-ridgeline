@@ -175,3 +175,20 @@ func hud(g, v) {
 
 	if c.down > 0.0 { text_mid("SHOT DOWN", cx, cy - 40 * u / 10, 48 * u / 10, Color{255, 90, 50, 255}) }
 }
+
+func eject_hud(v) {
+	u := v.h * 10 / 720
+	p := pl_phase()
+	x := 24 * u / 10
+	y := v.h - 190 * u / 10
+	size := 20 * u / 10
+	row := 26 * u / 10
+	DrawRectangle(x - 10, y - 10, 310 * u / 10, 6 * row + 14, Color{3, 22, 24, 150})
+	DrawText(to_upper(phase_name(p)), x, y, size, green(255))
+	DrawText("AGL " + str(int(pl_agl())) + " m   sink " + str(int(0.0 - pl_vspeed())) + " m/s", x, y + row, size, green(230))
+	DrawText("HEALTH " + str(int(pl_health())), x, y + 2 * row, size, green(230))
+	DrawText("ground slope " + str(int(pl_slope() * 100.0)) + "%", x, y + 3 * row, size, green(200))
+	DrawText("danger " + str(int(pl_danger() * 100.0)) + "   fear " + str(int(pl_fear() * 100.0)), x, y + 4 * row, size, amber(230))
+	DrawText("vacille: " + pl_reaction(), x, y + 5 * row, size, green(200))
+	if pl_impact() > 0.0 { text_mid("touchdown " + str(int(pl_impact())) + " m/s", v.w / 2, 70 * u / 10, 30 * u / 10, amber(255)) }
+}
