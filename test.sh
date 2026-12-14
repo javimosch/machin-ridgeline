@@ -2,11 +2,14 @@
 # Headless game simulation (no window).
 set -e
 cd "$(dirname "$0")"
+# the compiler: $MACHIN, else the one on PATH, else where `make install` puts it
+MACHIN=${MACHIN:-$(command -v machin || echo "$HOME/.local/bin/machin")}
+[ -x "$MACHIN" ] || { echo "no machin compiler: install it (github.com/javimosch/machin) or set MACHIN" >&2; exit 1; }
 mkdir -p build
-machin encode src/world.src src/game.src tests/sim_test.src > build/sim.mfl
-machin build build/sim.mfl -o build/sim
+"$MACHIN" encode src/world.src src/game.src tests/sim_test.src > build/sim.mfl
+"$MACHIN" build build/sim.mfl -o build/sim
 timeout 25 build/sim
 ./build-pilot.sh
-machin encode src/world.src src/game.src src/pilot.src tests/eject_test.src > build/eject.mfl
-machin build build/eject.mfl -o build/eject_test --cflags "-I$PWD/src/pilot" --ldflags "-L$PWD/build"
+"$MACHIN" encode src/world.src src/game.src src/pilot.src tests/eject_test.src > build/eject.mfl
+"$MACHIN" build build/eject.mfl -o build/eject_test --cflags "-I$PWD/src/pilot" --ldflags "-L$PWD/build"
 timeout 25 build/eject_test
