@@ -1,0 +1,147 @@
+// Drawing for ridgeline: sky with clouds, landscape, sea, meshes and glows. No game logic.
+#ifndef SCENE_GL_H
+#define SCENE_GL_H
+#include "ocean_gl.h"      // machin-ocean's compute passes; only oc_init, oc_sea_state, oc_step and oc.detail are used
+#include <string.h>
+#include <math.h>
+
+#define SC_MODELS 4
+static struct {
+    GLuint sky, land, sea, model, glow, noise, empty, land_vao;
+    int land_count;
+    GLuint model_vao[SC_MODELS]; int model_count[SC_MODELS];
+    float eye[3], right[3], up[3], fwd[3], tanv, aspect, time;
+} sc;
+
+static char* sc_read(const char* dir, const char* name) {
+    char path[1024]; snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE* f = fopen(path, "rb");
+    if (!f) { fprintf(stderr, "missing shader %s (run from the repo root or set RIDGELINE_DATA)\n", path); exit(1); }
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    char* s = calloc(n + 1, 1); if (fread(s, 1, n, f) != (size_t)n) exit(1); fclose(f);
+    return s;
+}
+// "//#common" in a shader is replaced by common.glsl
+static GLuint sc_program(const char* dir, const char* vs, const char* fs) {
+    char* common = sc_read(dir, "common.glsl"); char* src[2] = { sc_read(dir, vs), sc_read(dir, fs) };
+    for (int i = 0; i < 2; i++) {
+        char* at = strstr(src[i], "//#common");
+        if (!at) continue;
+        char* out = malloc(strlen(src[i]) + strlen(common) + 1);
+        sprintf(out, "%.*s%s%s", (int)(at - src[i]), src[i], common, at + 9);
+        free(src[i]); src[i] = out;
+    }
+    GLuint p = oc_program(src[0], src[1]);
+    free(src[0]); free(src[1]); free(common);
+    return p;
+}
+static inline void sc_init(const char* dir, void* noise, int size) {
+    sc.sky = sc_program(dir, "sky.vs", "sky.fs"); sc.land = sc_program(dir, "land.vs", "land.fs");
+    sc.sea = sc_program(dir, "sea.vs", "sea.fs"); sc.model = sc_program(dir, "model.vs", "model.fs");
+    sc.glow = sc_program(dir, "glow.vs", "glow.fs");
+    glGenTextures(1, &sc.noise); glBindTexture(GL_TEXTURE_3D, sc.noise);
+    glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, size, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, noise);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glGenerateMipmap(GL_TEXTURE_3D); glBindTexture(GL_TEXTURE_3D, 0);
+    glGenVertexArrays(1, &sc.empty);
+}
+static inline void sc_sea_init(const char* dir, void* foam, int foam_size) {
+    const char* names[6] = { "fullscreen.vs", "evolve.fs", "fft.fs", "surface.fs", "water.vs", "water.fs" };
+    char* s[6]; for (int i = 0; i < 6; i++) s[i] = sc_read(dir, names[i]);
+    float v[9] = {0}; unsigned idx[3] = {0, 1, 2};
+    oc_init(s[0], s[1], s[2], s[3], s[4], s[5], foam, foam_size, v, 3, idx, 3);
+    for (int i = 0; i < 6; i++) free(s[i]);
+}
+static GLuint sc_vao(const float* data, int count, int attributes) {
+    GLuint vao, vbo; glGenVertexArrays(1, &vao); glBindVertexArray(vao);
+    glGenBuffers(1, &vbo); glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, (size_t)count * attributes * 12, data, GL_STATIC_DRAW);
+    for (int a = 0; a < attributes; a++) { glEnableVertexAttribArray(a); glVertexAttribPointer(a, 3, GL_FLOAT, GL_FALSE, attributes * 12, (void*)(size_t)(a * 12)); }
+    glBindVertexArray(0);
+    return vao;
+}
+// heights: n*n float32 on a square of the given size centred on the origin
+static inline void sc_land(void* heights, int n, double size) {
+    const float* h = heights; float cell = size / (n - 1);
+    sc.land_count = (n - 1) * (n - 1) * 6;
+    float* out = malloc((size_t)sc.land_count * 24); float* o = out;
+    static const int corner[6][2] = {{0,0},{0,1},{1,0},{1,0},{0,1},{1,1}};
+    for (int z = 0; z < n - 1; z++) for (int x = 0; x < n - 1; x++) for (int k = 0; k < 6; k++) {
+        int i = x + corner[k][0], j = z + corner[k][1];
+        float dx = h[j * n + (i < n - 1 ? i + 1 : i)] - h[j * n + (i > 0 ? i - 1 : i)];
+        float dz = h[(j < n - 1 ? j + 1 : j) * n + i] - h[(j > 0 ? j - 1 : j) * n + i];
+        float len = sqrtf(dx * dx + dz * dz + 4 * cell * cell);
+        *o++ = i * cell - size / 2; *o++ = h[j * n + i]; *o++ = j * cell - size / 2;
+        *o++ = -dx / len; *o++ = 2 * cell / len; *o++ = -dz / len;
+    }
+    sc.land_vao = sc_vao(out, sc.land_count, 2);
+    free(out);
+}
+static inline int sc_model(const char* dir, const char* name, int slot) {
+    char path[1024]; snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE* f = fopen(path, "rb"); unsigned count = 0;
+    if (!f || fread(&count, 4, 1, f) != 1 || count > 3000000) { fprintf(stderr, "bad model %s\n", path); exit(1); }
+    float* data = malloc((size_t)count * 36);
+    if (fread(data, 36, count, f) != count) { fprintf(stderr, "short model %s\n", path); exit(1); }
+    fclose(f);
+    sc.model_vao[slot] = sc_vao(data, count, 3); sc.model_count[slot] = count;
+    free(data);
+    return count / 3;
+}
+static inline void sc_vec(int which, double x, double y, double z) {
+    float* v = which == 0 ? sc.eye : which == 1 ? sc.right : which == 2 ? sc.up : sc.fwd;
+    v[0] = x; v[1] = y; v[2] = z;
+}
+static void sc_use(GLuint p) {
+    glUseProgram(p);
+    glUniform3fv(LOC(p, "uEye"), 1, sc.eye); glUniform3fv(LOC(p, "uRight"), 1, sc.right);
+    glUniform3fv(LOC(p, "uUp"), 1, sc.up); glUniform3fv(LOC(p, "uFwd"), 1, sc.fwd);
+    glUniform1f(LOC(p, "uTan"), sc.tanv); glUniform1f(LOC(p, "uAspect"), sc.aspect); glUniform1f(LOC(p, "uTime"), sc.time);
+}
+// sky, clouds, sea and land
+static inline void sc_world(int width, int height, double fov_y, double time) {
+    sc.tanv = tan(fov_y / 2); sc.aspect = (float)width / height; sc.time = time;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, width, height);
+    glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glDisable(GL_DEPTH_TEST); glDepthMask(GL_TRUE);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    oc_bind(0, GL_TEXTURE_3D, sc.noise);
+    sc_use(sc.sky); glUniform1i(LOC(sc.sky, "uNoise"), 0);
+    glBindVertexArray(sc.empty); glDrawArrays(GL_TRIANGLES, 0, 3);
+    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL);
+    sc_use(sc.land); glUniform1i(LOC(sc.land, "uNoise"), 0);
+    glBindVertexArray(sc.land_vao); glDrawArrays(GL_TRIANGLES, 0, sc.land_count);
+    oc_bind(1, GL_TEXTURE_2D_ARRAY, oc.detail);
+    sc_use(sc.sea); glUniform1i(LOC(sc.sea, "uDetail"), 1);
+    glBindVertexArray(sc.empty); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+static inline void sc_draw_model(int slot, double px, double py, double pz, double fx, double fy, double fz,
+                                 double ux, double uy, double uz, double scale, int inside) {
+    GLuint p = sc.model; sc_use(p);
+    glUniform3f(LOC(p, "uPos"), px, py, pz); glUniform3f(LOC(p, "uX"), fx, fy, fz); glUniform3f(LOC(p, "uY"), ux, uy, uz);
+    glUniform3f(LOC(p, "uZ"), fy * uz - fz * uy, fz * ux - fx * uz, fx * uy - fy * ux);
+    glUniform1f(LOC(p, "uScale"), scale); glUniform1f(LOC(p, "uInside"), inside);
+    glBindVertexArray(sc.model_vao[slot]); glDrawArrays(GL_TRIANGLES, 0, sc.model_count[slot]);
+}
+static inline void sc_glow(double ax, double ay, double az, double bx, double by, double bz, double radius,
+                           double r, double g, double b, double a) {
+    GLuint p = sc.glow; sc_use(p);
+    glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE); glDepthMask(GL_FALSE);
+    glUniform3f(LOC(p, "uA"), ax, ay, az); glUniform3f(LOC(p, "uB"), bx, by, bz); glUniform1f(LOC(p, "uRadius"), radius);
+    glUniform4f(LOC(p, "uColor"), r, g, b, a);
+    glBindVertexArray(sc.empty); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+}
+// the cockpit is drawn over everything
+static inline void sc_near(void) { glDepthMask(GL_TRUE); glClear(GL_DEPTH_BUFFER_BIT); }
+// raylib batches 2D drawing until EndDrawing; a screenshot needs it on the framebuffer first
+extern void rlDrawRenderBatchActive(void);
+static inline void sc_flush(void) { rlDrawRenderBatchActive(); }
+// hand GL back to raylib for the 2D HUD
+static inline void sc_end(void) {
+    glBindVertexArray(0); glUseProgram(0); glDisable(GL_DEPTH_TEST);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_3D, 0);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+#endif

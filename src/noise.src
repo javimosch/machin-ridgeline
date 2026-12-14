@@ -1,0 +1,132 @@
+// Tileable 3D noise, baked once on the CPU: R = Perlin-Worley (cloud bodies), G B A = Worley at rising
+// frequencies (edge erosion).
+func ihash(x, y, z, seed) (r) {
+	h := (x * 374761393 + y * 668265263 + z * 2147483647 + seed * 1442695041) & 4294967295
+	h = ((h ^ (h >> 13)) * 1274126177) & 4294967295
+	r = h ^ (h >> 16)
+}
+
+func unit(x, y, z, seed) (r) { r = float(ihash(x, y, z, seed) & 1048575) / 1048576.0 }
+
+func fade(t) (r) { r = t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
+
+func mix1(a, b, t) (r) { r = a + (b - a) * t }
+
+// dot of one of the 12 edge gradients with (x, y, z)
+func grad(h, x, y, z) (r) {
+	k := h % 12
+	if k < 4 {
+		r = x * float(1 - 2 * (k & 1)) + y * float(1 - (k & 2))
+	} else if k < 8 {
+		r = x * float(1 - 2 * (k & 1)) + z * float(1 - (k & 2))
+	} else {
+		r = y * float(1 - 2 * (k & 1)) + z * float(1 - (k & 2))
+	}
+}
+
+// periodic gradient noise on a p-cell lattice, about -1..1
+func perlin(u, v, w, p) (r) {
+	x := u * float(p)
+	y := v * float(p)
+	z := w * float(p)
+	ix := int(x)
+	iy := int(y)
+	iz := int(z)
+	fx := x - float(ix)
+	fy := y - float(iy)
+	fz := z - float(iz)
+	x0 := ix % p
+	y0 := iy % p
+	z0 := iz % p
+	x1 := (ix + 1) % p
+	y1 := (iy + 1) % p
+	z1 := (iz + 1) % p
+	sx := fade(fx)
+	sy := fade(fy)
+	sz := fade(fz)
+	a := mix1(grad(ihash(x0, y0, z0, 3), fx, fy, fz), grad(ihash(x1, y0, z0, 3), fx - 1.0, fy, fz), sx)
+	b := mix1(grad(ihash(x0, y1, z0, 3), fx, fy - 1.0, fz), grad(ihash(x1, y1, z0, 3), fx - 1.0, fy - 1.0, fz), sx)
+	c := mix1(grad(ihash(x0, y0, z1, 3), fx, fy, fz - 1.0), grad(ihash(x1, y0, z1, 3), fx - 1.0, fy, fz - 1.0), sx)
+	d := mix1(grad(ihash(x0, y1, z1, 3), fx, fy - 1.0, fz - 1.0), grad(ihash(x1, y1, z1, 3), fx - 1.0, fy - 1.0, fz - 1.0), sx)
+	r = mix1(mix1(a, b, sy), mix1(c, d, sy), sz)
+}
+
+// periodic inverted Worley: 1 at a feature point, 0 far from all
+func worley3(u, v, w, p) (r) {
+	x := u * float(p)
+	y := v * float(p)
+	z := w * float(p)
+	ix := int(x)
+	iy := int(y)
+	iz := int(z)
+	best := 9.0
+	n := 0
+	while n < 27 {
+		cx := ix + n % 3 - 1
+		cy := iy + (n / 3) % 3 - 1
+		cz := iz + n / 9 - 1
+		h := ihash((cx + p) % p, (cy + p) % p, (cz + p) % p, 7)
+		dx := float(cx) + float(h & 1023) / 1024.0 - x
+		dy := float(cy) + float((h >> 10) & 1023) / 1024.0 - y
+		dz := float(cz) + float((h >> 20) & 1023) / 1024.0 - z
+		d := dx * dx + dy * dy + dz * dz
+		if d < best { best = d }
+		n = n + 1
+	}
+	r = 1.0 - sqrt(best)
+	if r < 0.0 { r = 0.0 }
+}
+
+func byte01(x) (b) {
+	b = int(x * 255.0 + 0.5)
+	if b < 0 { b = 0 }
+	if b > 255 { b = 255 }
+}
+
+func noise_slice(data, size, z, done) {
+	i := z * size * size
+	while i < (z + 1) * size * size {
+		u := (float(i % size) + 0.5) / float(size)
+		v := (float((i / size) % size) + 0.5) / float(size)
+		w := (float(i / (size * size)) + 0.5) / float(size)
+		pf := perlin(u, v, w, 4) + 0.5 * perlin(u, v, w, 8) + 0.25 * perlin(u, v, w, 16)
+		w1 := worley3(u, v, w, 4)
+		w2 := worley3(u, v, w, 8)
+		w3 := worley3(u, v, w, 16)
+		billow := 0.625 * w1 + 0.25 * w2 + 0.125 * w3
+		// Perlin remapped so that Worley cells carve it into rounded puffs
+		base := 0.5 + 0.6 * pf
+		poke_u8(data, i * 4, byte01((base - (billow - 1.0)) / (2.0 - billow)))
+		poke_u8(data, i * 4 + 1, byte01(w1 * 0.7 + w2 * 0.3))
+		poke_u8(data, i * 4 + 2, byte01(w2 * 0.7 + w3 * 0.3))
+		poke_u8(data, i * 4 + 3, byte01(w3))
+		i = i + 1
+	}
+	done <- 1
+}
+
+// every worker takes every n-th slice
+func noise_worker(data, size, first, step, done) {
+	z := first
+	while z < size {
+		noise_slice(data, size, z, done)
+		z = z + step
+	}
+}
+
+// size^3 RGBA8, one goroutine per core. Caller frees.
+func noise_volume(size) (data) {
+	data = alloc(size * size * size * 4)
+	done := make(chan int)
+	n := 8
+	w := 0
+	while w < n {
+		go noise_worker(data, size, w, n, done)
+		w = w + 1
+	}
+	z := 0
+	while z < size {
+		x := <-done
+		z = z + x
+	}
+}

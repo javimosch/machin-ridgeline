@@ -1,0 +1,204 @@
+extern "raylib" { header "raylib.h" link "raylib" link "GL" link "m" link "pthread" link "dl" link "rt" link "X11" cstruct Image {} cstruct Color { r u8 g u8 b u8 a u8 } fn SetConfigFlags(i32) fn SetTraceLogLevel(i32) fn InitWindow(i32, i32, string) fn DrawText(string, i32, i32, i32, Color) fn MeasureText(string, i32) i32 fn DrawLine(i32, i32, i32, i32, Color) fn DrawCircle(i32, i32, f32, Color) fn DrawCircleLines(i32, i32, f32, Color) fn DrawRectangle(i32, i32, i32, i32, Color) fn DrawRectangleLines(i32, i32, i32, i32, Color) fn IsWindowReady() bool fn CloseWindow() fn SetTargetFPS(i32) fn WindowShouldClose() bool fn BeginDrawing() fn EndDrawing() fn GetRenderWidth() i32 fn GetRenderHeight() i32 fn GetFrameTime() f32 fn GetFPS() i32 fn IsKeyPressed(i32) bool fn IsKeyDown(i32) bool fn LoadImageFromScreen() Image fn ExportImage(Image, string) bool fn UnloadImage(Image) }
+
+extern "scene" { header "scene_gl.h" fn sc_init(string, ptr, i32) fn sc_sea_init(string, ptr, i32) fn sc_land(ptr, i32, f64) fn sc_model(string, string, i32) i32 fn sc_vec(i32, f64, f64, f64) fn sc_world(i32, i32, f64, f64) fn sc_draw_model(i32, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, i32) fn sc_glow(f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64) fn sc_near() fn sc_end() fn sc_flush() fn oc_sea_state(ptr, i32) fn oc_step(f64, f64, f64, f64) fn oc_error() i32 fn oc_renderer() string }
+
+type Opts struct { shot string  width int  height int  demo float  seed int  data string }
+
+func die(msg) {
+	println(msg)
+	exit(1)
+}
+
+func setup(data) {
+	noise := noise_volume(64)
+	sc_init(data + "/src/shaders", noise, 64)
+	free(noise)
+	foam := foam_texture(64)
+	sc_sea_init(data + "/src/shaders", foam, 64)
+	free(foam)
+	g := gaussians()
+	pairs, peak := spectrum(g, 11.0, 45.0, 35.0, 38.0, false)
+	oc_sea_state(pairs, 1)
+	free(pairs)
+	free(g)
+	n := 385
+	size := 9600.0
+	heights := alloc(n * n * 4)
+	i := 0
+	while i < n * n {
+		x := float(i % n) * size / float(n - 1) - size / 2.0
+		z := float(i / n) * size / float(n - 1) - size / 2.0
+		poke_f32(heights, i * 4, height(x, z))
+		i = i + 1
+	}
+	sc_land(heights, n, size)
+	free(heights)
+	sc_model(data + "/models", "bandit.mesh", 0)
+	sc_model(data + "/models", "cockpit.mesh", 1)
+}
+
+func set_vec(i, v) { sc_vec(i, v.x, v.y, v.z) }
+
+func model(slot, pos, f, u, size, inside) { sc_draw_model(slot, pos.x, pos.y, pos.z, f.x, f.y, f.z, u.x, u.y, u.z, size, inside) }
+
+func glow(a, b, radius, r, gr, bl, alpha) { sc_glow(a.x, a.y, a.z, b.x, b.y, b.z, radius, r, gr, bl, alpha) }
+
+func render(g, sea_time) {
+	c := g.craft[0]
+	w := GetRenderWidth()
+	h := GetRenderHeight()
+	fov := 1.25
+	v := View{c.pos, right_of(c), c.u, c.f, w, h, tan(fov / 2.0)}
+	// shake when hit hard
+	set_vec(0, v.eye)
+	set_vec(1, v.right)
+	set_vec(2, v.up)
+	set_vec(3, v.fwd)
+	sc_world(w, h, fov, sea_time)
+	i := 1
+	while i <= BANDITS {
+		b := g.craft[i]
+		if b.down <= 0.0 {
+			model(0, b.pos, b.f, b.u, 1.3, 0)
+			side := scale(right_of(b), 2.7)
+			tail := sub(b.pos, scale(b.f, 7.4))
+			glow(add(tail, side), sub(add(tail, side), scale(b.f, 6.0)), 1.1, 1.0, 0.45, 0.12, 1.4)
+			glow(sub(tail, side), sub(sub(tail, side), scale(b.f, 6.0)), 1.1, 1.0, 0.45, 0.12, 1.4)
+		}
+		i = i + 1
+	}
+	i = 0
+	while i < ROUNDS {
+		r := g.rounds[i]
+		if r.life > 0.0 && r.life < 1.27 {
+			tail := sub(r.pos, scale(r.vel, 0.022))
+			if r.owner == 0 {
+				glow(tail, r.pos, 0.35, 1.0, 0.72, 0.25, 1.8)
+			} else {
+				glow(tail, r.pos, 0.55, 1.0, 0.25, 0.15, 1.8)
+			}
+		}
+		i = i + 1
+	}
+	i = 0
+	while i < BLASTS {
+		bl := g.blasts[i]
+		if bl.age < 0.8 {
+			fade := 1.0 - bl.age / 0.8
+			radius := bl.size * (0.35 + bl.age * 1.6)
+			glow(bl.pos, bl.pos, radius, 1.0, 0.42, 0.10, 2.2 * fade)
+			glow(bl.pos, bl.pos, radius * 0.45, 1.0, 0.85, 0.55, 2.5 * fade)
+		}
+		i = i + 1
+	}
+	sc_near()
+	// the cockpit rides with the camera
+	model(1, v.eye, c.f, c.u, 1.0, 1)
+	sc_end()
+	hud(g, v)
+}
+
+func axis(plus, minus) (x) {
+	x = 0.0
+	if IsKeyDown(plus) { x = x + 1.0 }
+	if IsKeyDown(minus) { x = x - 1.0 }
+}
+
+func parse_args() (o) {
+	o = Opts{"", 1280, 720, 0.0, 7, env("RIDGELINE_DATA")}
+	if o.data == "" { o.data = "." }
+	a := args()
+	i := 1
+	while i < len(a) {
+		k := a[i]
+		if k == "--help" {
+			println("machin-ridgeline [--seed N] [--size WxH] [--shot FILE [--demo SECONDS]]\nkeys: arrows pitch and roll, A D yaw, W S throttle, space fire, P autopilot, Esc quit")
+			exit(0)
+		}
+		i = i + 1
+		if i >= len(a) { die("missing value for " + k) }
+		if k == "--shot" {
+			o.shot = a[i]
+		} else if k == "--demo" {
+			o.demo = parse_float(a[i])
+		} else if k == "--seed" {
+			o.seed = parse_int(a[i])
+		} else if k == "--size" {
+			wh := split(a[i], "x")
+			if len(wh) != 2 { die("--size wants WxH") }
+			o.width = parse_int(wh[0])
+			o.height = parse_int(wh[1])
+		} else {
+			die("unknown option " + k)
+		}
+		i = i + 1
+	}
+}
+
+func main() {
+	o := parse_args()
+	SetTraceLogLevel(4)
+	// 4 = resizable, 32 = 4x MSAA, 128 = hidden
+	flags := 36
+	if o.shot != "" { flags = 160 }
+	SetConfigFlags(flags)
+	InitWindow(o.width, o.height, "machin-ridgeline")
+	if !IsWindowReady() { die("no window (is DISPLAY set?)") }
+	println("GPU: " + oc_renderer())
+	t0 := now_ms()
+	setup(o.data)
+	println("ready in " + str(now_ms() - t0) + " ms")
+	g := new_game(o.seed)
+	// wind for the waves: toward north-east
+	wx := 0.707
+	wz := -0.707
+	if o.shot != "" {
+		dt := 1.0 / 60.0
+		k := 0
+		while k < int(o.demo * 60.0) {
+			arena { g = step(g, pilot(g, 0, nearest_bandit(g)), dt) }
+			k = k + 1
+		}
+		j := 1
+		while j <= 90 {
+			oc_step(float(j) * dt, dt, wx, wz)
+			j = j + 1
+		}
+		BeginDrawing()
+		arena { render(g, o.demo) }
+		sc_flush()
+		img := LoadImageFromScreen()
+		ok := ExportImage(img, o.shot)
+		UnloadImage(img)
+		EndDrawing()
+		e := oc_error()
+		CloseWindow()
+		if e != 0 { die("GL error " + str(e)) }
+		if !ok { die("could not write " + o.shot) }
+		println("wrote " + o.shot + " (kills " + str(g.kills) + ", hull " + str(int(g.craft[0].hp)) + ")")
+		return
+	}
+	SetTargetFPS(60)
+	t := 0.0
+	auto := false
+	throttle := 0.55
+	while !WindowShouldClose() {
+		dt := float(GetFrameTime())
+		if dt > 0.05 { dt = 0.05 }
+		t = t + dt
+		arena {
+			if IsKeyPressed(80) { auto = !auto }
+			throttle = clampf(throttle + axis(87, 83) * dt * 0.6, 0.0, 1.0)
+			// down arrow pulls the nose up, like a stick
+			in := Input{axis(264, 265), axis(262, 263), axis(68, 65), throttle, IsKeyDown(32)}
+			if auto { in = pilot(g, 0, nearest_bandit(g)) }
+			g = step(g, in, dt)
+			oc_step(t, dt, wx, wz)
+			BeginDrawing()
+			render(g, t)
+			DrawText("arrows fly  A D yaw  W S throttle  SPACE fire  P autopilot    " + str(GetFPS()) + " fps", 12, 10, 18, Color{225, 235, 240, 200})
+			EndDrawing()
+		}
+	}
+	CloseWindow()
+}

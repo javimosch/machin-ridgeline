@@ -1,0 +1,143 @@
+// Port of upstream spectrum.js: deep-water JONSWAP with Mitsuyasu spreading, 3 cascades.
+// SI units, X east, -Z north.
+var SIZE = 128
+var BANDS = 3
+var TAU = 6.283185307179586
+var PI = 3.141592653589793
+var GRAVITY = 9.81
+
+func cascade_length(band) (l) {
+	l = 384.0
+	if band == 1 { l = 72.0 }
+	if band == 2 { l = 13.5 }
+}
+
+// Gaussian pairs, float32 like upstream. Caller frees.
+func gaussians() (g) {
+	n := SIZE * SIZE * BANDS * 2
+	g = alloc(n * 4)
+	seed := 2458103410
+	i := 0
+	while i < n {
+		seed = (1664525 * seed + 1013904223) & 4294967295
+		radius := sqrt(-2.0 * log((float(seed) + 0.5) / 4294967296.0))
+		seed = (1664525 * seed + 1013904223) & 4294967295
+		phase := TAU * ((float(seed) + 0.5) / 4294967296.0)
+		poke_f32(g, i * 4, radius * cos(phase))
+		poke_f32(g, i * 4 + 4, radius * sin(phase))
+		i = i + 2
+	}
+}
+
+func smooth01(low, high, x) (r) {
+	u := (x - low) / (high - low)
+	if u < 0.0 { u = 0.0 }
+	if u > 1.0 { u = 1.0 }
+	r = u * u * (3.0 - 2.0 * u)
+}
+
+func crossover(band) (k) { k = PI * float(SIZE) / (1.5 * cascade_length(band)) }
+
+// complementary weights: the windows of all bands sum to one at every wavenumber
+func band_window(band, k) (w) {
+	below := 1.0
+	if band > 0 { below = smooth01(crossover(band - 1) / 1.5, crossover(band - 1) * 1.5, k) }
+	w = below * (1.0 - smooth01(crossover(band) / 1.5, crossover(band) * 1.5, k))
+}
+
+// ln Gamma(x) by Lanczos (g = 7), for x >= 0.5, which is all the spreading needs
+func log_gamma(x) (r) {
+	x1 := x - 1.0
+	sum := 0.99999999999980993
+	sum = sum + 676.5203681218851 / (x1 + 1.0)
+	sum = sum + -1259.1392167224028 / (x1 + 2.0)
+	sum = sum + 771.32342877765313 / (x1 + 3.0)
+	sum = sum + -176.61502916214059 / (x1 + 4.0)
+	sum = sum + 12.507343278686905 / (x1 + 5.0)
+	sum = sum + -0.13857109526572012 / (x1 + 6.0)
+	sum = sum + 0.0000099843695780195716 / (x1 + 7.0)
+	sum = sum + 0.00000015056327351493116 / (x1 + 8.0)
+	t := x1 + 7.5
+	r = 0.5 * log(TAU) + (x1 + 0.5) * log(t) - t + log(sum)
+}
+
+func spreading_norm(s) (r) { r = exp(log_gamma(s + 1.0) - log_gamma(s + 0.5)) / (2.0 * sqrt(PI)) }
+
+func spreading_exponent(ratio) (s) {
+	p := -2.5
+	if ratio < 1.0 { p = 5.0 }
+	s = 1.5 * 9.77 * pow(ratio, p)
+	if s < 0.5 { s = 0.5 }
+}
+
+// pairs: SIZE*SIZE*BANDS RGBA float32 texels. Caller frees. peak_length in metres.
+func spectrum(g, speed, heading, fetch_km, wavelength, automatic) (pairs, peak_length) {
+	count := SIZE * SIZE
+	pairs = alloc(count * BANDS * 16)
+	wind := speed
+	if wind < 0.01 { wind = 0.01 }
+	fetch := fetch_km * 1000.0
+	if fetch < 100.0 { fetch = 100.0 }
+	dim_fetch := GRAVITY * fetch / (wind * wind)
+	peak := sqrt(TAU * GRAVITY / wavelength)
+	if automatic {
+		m := 22.0 * pow(dim_fetch, -1.0 / 3.0)
+		if m < 0.855 { m = 0.855 }
+		peak = m * GRAVITY / wind
+	}
+	peak_length = TAU * GRAVITY / (peak * peak)
+	alpha := 0.076 * pow(wind * peak / (22.0 * GRAVITY), 0.66)
+	if automatic { alpha = 0.076 * pow(dim_fetch, -0.22) }
+	angle := heading * PI / 180.0
+	east := sin(angle)
+	south := -cos(angle)
+	upwind := 0.126
+	band := 0
+	while band < BANDS {
+		dk := TAU / cascade_length(band)
+		z := 0
+		while z < SIZE {
+			x := 0
+			while x < SIZE {
+				use := speed > 0.0 && !(x == 0 && z == 0) && x != SIZE / 2 && z != SIZE / 2
+				if use {
+					sx := x
+					if x >= SIZE / 2 { sx = x - SIZE }
+					sz := z
+					if z >= SIZE / 2 { sz = z - SIZE }
+					kx := float(sx) * dk
+					kz := float(sz) * dk
+					k := sqrt(kx * kx + kz * kz)
+					window := band_window(band, k)
+					if window != 0.0 && k < float(SIZE) * dk / 2.0 {
+						omega := sqrt(GRAVITY * k)
+						ratio := omega / peak
+						sigma := 0.09
+						if ratio < 1.0 { sigma = 0.07 }
+						d := (ratio - 1.0) / sigma
+						bump := exp(-0.5 * d * d)
+						energy_f := alpha * GRAVITY * GRAVITY / pow(omega, 5.0) * exp(-1.25 / pow(ratio, 4.0)) * pow(3.3, bump)
+						half := (1.0 + (kx * east + kz * south) / k) / 2.0
+						if half < 0.0 { half = 0.0 }
+						if half > 1.0 { half = 1.0 }
+						s := spreading_exponent(ratio)
+						spread := spreading_norm(s) * pow(half, s) * (upwind + (1.0 - upwind) * half)
+						energy := energy_f * spread * omega / (2.0 * k * k) * dk * dk * window
+						scale := sqrt(0.5) * sqrt(energy)
+						index := band * count + z * SIZE + x
+						mirror := band * count + ((SIZE - z) % SIZE) * SIZE + (SIZE - x) % SIZE
+						re := peek_f32(g, index * 8) * scale
+						im := peek_f32(g, index * 8 + 4) * scale
+						poke_f32(pairs, index * 16, re)
+						poke_f32(pairs, mirror * 16 + 8, re)
+						poke_f32(pairs, index * 16 + 4, im)
+						poke_f32(pairs, mirror * 16 + 12, im)
+					}
+				}
+				x = x + 1
+			}
+			z = z + 1
+		}
+		band = band + 1
+	}
+}

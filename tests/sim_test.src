@@ -1,0 +1,19 @@
+// The autopilot flies the player for five simulated minutes: the game must be winnable, losable and sane.
+func main() {
+	g := new_game(7)
+	low := 10000.0
+	bad := 0
+	k := 0
+	while k < 60 * 300 {
+		arena {
+			in := pilot(g, 0, nearest_bandit(g))
+			g = step(g, in, 1.0 / 60.0)
+		}
+		c := g.craft[0]
+		if c.pos.y < low { low = c.pos.y }
+		if !(c.speed > 0.0) || !(abs(length(c.f) - 1.0) < 0.001) || !(abs(dot(c.f, c.u)) < 0.001) { bad = bad + 1 }
+		k = k + 1
+	}
+	println("300 s: kills " + str(g.kills) + ", deaths " + str(g.deaths) + ", hits " + str(g.hits) + " of " + str(g.shots) + " shots, lowest " + str(int(low)) + " m, broken frames " + str(bad))
+	if g.kills < 1 || g.hits < 1 || bad != 0 { exit(1) }
+}

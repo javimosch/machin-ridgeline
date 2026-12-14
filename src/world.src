@@ -1,0 +1,66 @@
+// Vectors and the landscape. Metres, y up, sea level 0.
+type V3 struct { x float  y float  z float }
+
+func v3(x, y, z) (v) { v = V3{x, y, z} }
+func add(a, b) (v) { v = V3{a.x + b.x, a.y + b.y, a.z + b.z} }
+func sub(a, b) (v) { v = V3{a.x - b.x, a.y - b.y, a.z - b.z} }
+func scale(a, s) (v) { v = V3{a.x * s, a.y * s, a.z * s} }
+func dot(a, b) (d) { d = a.x * b.x + a.y * b.y + a.z * b.z }
+func cross(a, b) (v) { v = V3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x} }
+func length(a) (l) { l = sqrt(dot(a, a)) }
+func unit3(a) (v) {
+	l := length(a)
+	if l < 0.000001 { l = 0.000001 }
+	v = scale(a, 1.0 / l)
+}
+
+func clampf(x, lo, hi) (r) {
+	r = x
+	if r < lo { r = lo }
+	if r > hi { r = hi }
+}
+
+func ramp(a, b, x) (r) {
+	t := clampf((x - a) / (b - a), 0.0, 1.0)
+	r = t * t * (3.0 - 2.0 * t)
+}
+
+func cell(x, z) (r) {
+	h := (x * 374761393 + z * 668265263 + 911) & 4294967295
+	h = ((h ^ (h >> 13)) * 1274126177) & 4294967295
+	r = float((h ^ (h >> 16)) & 65535) / 65536.0
+}
+
+// value noise on a unit lattice, 0..1
+func vnoise(x, z) (r) {
+	ix := int(floor(x))
+	iz := int(floor(z))
+	fx := x - float(ix)
+	fz := z - float(iz)
+	sx := fx * fx * (3.0 - 2.0 * fx)
+	sz := fz * fz * (3.0 - 2.0 * fz)
+	a := cell(ix, iz) + (cell(ix + 1, iz) - cell(ix, iz)) * sx
+	b := cell(ix, iz + 1) + (cell(ix + 1, iz + 1) - cell(ix, iz + 1)) * sx
+	r = a + (b - a) * sz
+}
+
+// where the flooded main valley runs
+func river_x(z) (x) { x = 650.0 * sin(z / 1400.0) + 250.0 * sin(z / 530.0) }
+
+// an island of ridged mountains cut by the valley
+func height(x, z) (h) {
+	freq := 1.0 / 1500.0
+	amp := 0.55
+	sum := 0.0
+	o := 0
+	while o < 5 {
+		n := 1.0 - abs(2.0 * vnoise(x * freq + float(o) * 17.3, z * freq - float(o) * 9.1) - 1.0)
+		sum = sum + n * n * amp
+		amp = amp * 0.5
+		freq = freq * 2.13
+		o = o + 1
+	}
+	valley := ramp(90.0, 1100.0, abs(x - river_x(z)))
+	island := 1.0 - ramp(3300.0, 4500.0, sqrt(x * x + z * z))
+	h = -25.0 + (30.0 + sum * sum * 900.0) * valley * island + sum * 45.0 * island - (1.0 - island) * 40.0
+}

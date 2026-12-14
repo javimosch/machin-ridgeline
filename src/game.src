@@ -1,0 +1,287 @@
+// Simulation: flight, guns, the enemy pilots. No graphics here, so tests run it headless.
+var BANDITS = 4
+var ROUNDS = 200
+var BLASTS = 24
+var CEILING = 800.0
+var MUZZLE = 900.0
+
+type Craft struct { pos V3  f V3  u V3  speed float  hp float  cool float  down float }
+type Round struct { pos V3  vel V3  life float  owner int }
+type Blast struct { pos V3  age float  size float }
+type Game struct { craft []Craft  rounds []Round  blasts []Blast  kills int  deaths int  shots int  hits int  time float  seed int  next int  nblast int }
+type Input struct { pitch float  roll float  yaw float  throttle float  fire bool }
+
+func right_of(c) (r) { r = cross(c.f, c.u) }
+
+func rand01(g) (g2, x) {
+	g.seed = (g.seed * 1103515245 + 12345) & 2147483647
+	g2 = g
+	x = float(g.seed >> 7) / 16777216.0
+}
+
+// a bandit comes in over the island's rim, pointed at the middle
+func arrive(g, i) (g2) {
+	g, a := rand01(g)
+	g, h := rand01(g)
+	p := v3(2600.0 * sin(a * 6.2832), 420.0 + 250.0 * h, 2600.0 * cos(a * 6.2832))
+	g.craft[i] = Craft{p, unit3(v3(0.0 - p.x, 0.0, 0.0 - p.z)), v3(0.0, 1.0, 0.0), 80.0, 100.0, 1.0, 0.0}
+	g2 = g
+}
+
+func start_craft() (c) { c = Craft{v3(river_x(-2600.0), 190.0, -2600.0), v3(0.0, 0.0, 1.0), v3(0.0, 1.0, 0.0), 95.0, 100.0, 0.0, 0.0} }
+
+func new_game(seed) (g) {
+	g = Game{[]Craft{}, []Round{}, []Blast{}, 0, 0, 0, 0, 0.0, seed, 0, 0}
+	i := 0
+	while i <= BANDITS {
+		g.craft = append(g.craft, start_craft())
+		i = i + 1
+	}
+	i = 0
+	while i < ROUNDS {
+		g.rounds = append(g.rounds, Round{v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0), 0.0, 0})
+		i = i + 1
+	}
+	i = 0
+	while i < BLASTS {
+		g.blasts = append(g.blasts, Blast{v3(0.0, 0.0, 0.0), 99.0, 0.0})
+		i = i + 1
+	}
+	i = 1
+	while i <= BANDITS {
+		g = arrive(g, i)
+		i = i + 1
+	}
+}
+
+func blast(g, pos, size) (g2) {
+	g.blasts[g.nblast % BLASTS] = Blast{pos, 0.0, size}
+	g.nblast = g.nblast + 1
+	g2 = g
+}
+
+// turn toward a direction: bank until it is overhead, then pull
+func steer(c, dir) (in) {
+	r := right_of(c)
+	x := dot(dir, c.f)
+	y := dot(dir, c.u)
+	s := dot(dir, r)
+	off := atan2(sqrt(y * y + s * s), x)
+	bank := atan2(s, y)
+	in = Input{0.0, 0.0, 0.0, 0.7, false}
+	// slightly below: push over instead of rolling upside down
+	if off > 0.2 && !(y < 0.0 && x > 0.8) {
+		in.roll = clampf(bank * 1.6, -1.0, 1.0)
+		if abs(bank) < 1.0 { in.pitch = clampf(off * 1.6, 0.0, 1.0) }
+	} else {
+		in.pitch = clampf(y * 7.0, -1.0, 1.0)
+		in.yaw = clampf(s * 7.0, -1.0, 1.0)
+		// wings level when nearly on target
+		in.roll = clampf(0.0 - r.y * 1.5, -1.0, 1.0)
+	}
+}
+
+// the direction out of trouble, when the ground is close ahead or below
+func avoid(c) (danger, dir) {
+	danger = false
+	dir = v3(0.0, 0.0, 0.0)
+	t := 0.0
+	while t <= 4.0 {
+		p := add(c.pos, scale(c.f, c.speed * t))
+		g := height(p.x, p.z)
+		if g < 0.0 { g = 0.0 }
+		if p.y - g < 90.0 {
+			danger = true
+			dir = unit3(v3(c.f.x, 1.4, c.f.z))
+		}
+		t = t + 0.5
+	}
+	if !danger && c.pos.y > CEILING - 80.0 {
+		danger = true
+		dir = unit3(v3(c.f.x, -0.6, c.f.z))
+	}
+}
+
+// where to point so that a round meets a moving target
+func lead(from, target) (p) {
+	d := length(sub(target.pos, from.pos))
+	p = add(target.pos, scale(target.f, target.speed * d / (MUZZLE + from.speed)))
+}
+
+// a pilot chasing craft t: used by the bandits, and by the demo for the player
+func pilot(g, i, t) (in) {
+	c := g.craft[i]
+	o := g.craft[t]
+	d := sub(lead(c, o), c.pos)
+	dist := length(d)
+	dir := unit3(d)
+	// break off when about to ram
+	if dist < 130.0 { dir = unit3(add(c.u, c.f)) }
+	in = steer(c, dir)
+	aim := dot(dir, c.f)
+	in.fire = aim > 0.9985 && dist < 700.0 && o.down <= 0.0
+	if dist < 250.0 { in.throttle = 0.35 }
+	if dist > 900.0 { in.throttle = 1.0 }
+	danger, out := avoid(c)
+	if danger {
+		in = steer(c, out)
+		in.throttle = 0.8
+	}
+}
+
+func nearest_bandit(g) (best) {
+	best = 1
+	bd := 1000000000.0
+	i := 1
+	while i <= BANDITS {
+		if g.craft[i].down <= 0.0 {
+			d := length(sub(g.craft[i].pos, g.craft[0].pos))
+			if d < bd {
+				bd = d
+				best = i
+			}
+		}
+		i = i + 1
+	}
+}
+
+func fly(c, in, dt, agility) (c2) {
+	pa := clampf(in.pitch, -1.0, 1.0) * 1.15 * agility * dt
+	ra := clampf(in.roll, -1.0, 1.0) * 2.4 * agility * dt
+	ya := clampf(in.yaw, -1.0, 1.0) * 0.45 * agility * dt
+	f := add(scale(c.f, cos(pa)), scale(c.u, sin(pa)))
+	u := sub(scale(c.u, cos(pa)), scale(c.f, sin(pa)))
+	r := cross(f, u)
+	u = add(scale(u, cos(ra)), scale(r, sin(ra)))
+	r = cross(f, u)
+	f = add(scale(f, cos(ya)), scale(r, sin(ya)))
+	c.f = unit3(f)
+	c.u = unit3(sub(u, scale(c.f, dot(u, c.f))))
+	want := 55.0 + clampf(in.throttle, 0.0, 1.0) * 80.0
+	c.speed = c.speed + ((want - c.speed) * 0.6 - 9.81 * c.f.y * 2.0) * dt
+	c.speed = clampf(c.speed, 45.0, 190.0)
+	c.pos = add(c.pos, scale(c.f, c.speed * dt))
+	// thin air above the ceiling
+	if c.pos.y > CEILING { c.pos.y = CEILING }
+	c2 = c
+}
+
+func fire(g, i) (g2) {
+	c := g.craft[i]
+	c.cool = 0.09
+	if i > 0 { c.cool = 0.28 }
+	g.craft[i] = c
+	// from under the nose, converging 450 m ahead
+	gun := add(c.pos, sub(scale(c.f, 4.0), scale(c.u, 1.6)))
+	aim := unit3(sub(add(c.pos, scale(c.f, 450.0)), gun))
+	if i > 0 {
+		g, a := rand01(g)
+		g, b := rand01(g)
+		aim = unit3(add(aim, add(scale(c.u, (a - 0.5) * 0.03), scale(right_of(c), (b - 0.5) * 0.03))))
+	}
+	g.rounds[g.next % ROUNDS] = Round{gun, scale(aim, MUZZLE + c.speed), 1.3, i}
+	g.next = g.next + 1
+	if i == 0 { g.shots = g.shots + 1 }
+	g2 = g
+}
+
+// distance from p to the segment a-b
+func seg_dist(p, a, b) (d) {
+	ab := sub(b, a)
+	t := clampf(dot(sub(p, a), ab) / (dot(ab, ab) + 0.000001), 0.0, 1.0)
+	d = length(sub(p, add(a, scale(ab, t))))
+}
+
+func destroy(g, i) (g2) {
+	g = blast(g, g.craft[i].pos, 22.0)
+	c := g.craft[i]
+	c.down = 3.0
+	c.hp = 0.0
+	g.craft[i] = c
+	if i == 0 {
+		g.deaths = g.deaths + 1
+	} else {
+		g.kills = g.kills + 1
+	}
+	g2 = g
+}
+
+func step_rounds(g, dt) (g2) {
+	n := 0
+	while n < ROUNDS {
+		r := g.rounds[n]
+		if r.life > 0.0 {
+			was := r.pos
+			r.pos = add(r.pos, scale(r.vel, dt))
+			r.life = r.life - dt
+			i := 0
+			while i <= BANDITS {
+				c := g.craft[i]
+				// the player's rounds hit bandits, theirs hit the player
+				foe := (r.owner == 0 && i > 0) || (r.owner > 0 && i == 0)
+				if foe && r.life > 0.0 && c.down <= 0.0 && seg_dist(c.pos, was, r.pos) < 7.0 {
+					r.life = 0.0
+					g = blast(g, r.pos, 3.0)
+					if r.owner == 0 {
+						g.hits = g.hits + 1
+						c.hp = c.hp - 12.5
+					} else {
+						c.hp = c.hp - 4.0
+					}
+					g.craft[i] = c
+					if c.hp <= 0.0 { g = destroy(g, i) }
+				}
+				i = i + 1
+			}
+			if r.pos.y < height(r.pos.x, r.pos.z) || r.pos.y < 0.0 { r.life = 0.0 }
+			g.rounds[n] = r
+		}
+		n = n + 1
+	}
+	g2 = g
+}
+
+// advance one tick with the player's input
+func step(g, player, dt) (g2) {
+	g.time = g.time + dt
+	i := 0
+	while i <= BANDITS {
+		c := g.craft[i]
+		if c.down > 0.0 {
+			c.down = c.down - dt
+			g.craft[i] = c
+			if c.down <= 0.0 {
+				if i == 0 {
+					g.craft[0] = start_craft()
+				} else {
+					g = arrive(g, i)
+				}
+			}
+		} else {
+			in := player
+			agility := 1.0
+			if i > 0 {
+				in = pilot(g, i, 0)
+				agility = 0.62
+				in.throttle = in.throttle * 0.75
+			}
+			c = fly(c, in, dt, agility)
+			c.cool = c.cool - dt
+			g.craft[i] = c
+			if in.fire && c.cool <= 0.0 { g = fire(g, i) }
+			ground := height(c.pos.x, c.pos.z)
+			if ground < 0.0 { ground = 0.0 }
+			if c.pos.y < ground + 3.0 { g = destroy(g, i) }
+		}
+		i = i + 1
+	}
+	g = step_rounds(g, dt)
+	i = 0
+	while i < BLASTS {
+		b := g.blasts[i]
+		b.age = b.age + dt
+		g.blasts[i] = b
+		i = i + 1
+	}
+	g2 = g
+}

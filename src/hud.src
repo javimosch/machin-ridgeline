@@ -1,0 +1,177 @@
+// The head-up display and instrument panel, drawn in 2D over the scene.
+type View struct { eye V3  right V3  up V3  fwd V3  w int  h int  tanv float }
+
+func green(a) (c) { c = Color{130, 240, 190, a} }
+func amber(a) (c) { c = Color{255, 180, 70, a} }
+
+// screen position of a world point; ok is false behind the camera
+func screen(v, p) (x, y, ok) {
+	d := sub(p, v.eye)
+	z := dot(d, v.fwd)
+	ok = z > 1.0
+	if !ok { z = 1.0 }
+	half := float(v.h) / 2.0
+	x = int(float(v.w) / 2.0 + dot(d, v.right) / z / v.tanv * half)
+	y = int(half - dot(d, v.up) / z / v.tanv * half)
+}
+
+func label(s, x, y, size, col) {
+	DrawText(s, x + 1, y + 1, size, Color{0, 12, 12, 220})
+	DrawText(s, x, y, size, col)
+}
+
+func text_mid(s, x, y, size, col) { label(s, x - MeasureText(s, size) / 2, y, size, col) }
+
+func boxed(label, value, x, y, u) {
+	text_mid(label, x, y - 24 * u / 10, 14 * u / 10, green(210))
+	DrawRectangleLines(x - 40 * u / 10, y - 5 * u / 10, 80 * u / 10, 30 * u / 10, green(200))
+	text_mid(value, x, y, 22 * u / 10, green(255))
+}
+
+func line(x1, y1, x2, y2, col) {
+	DrawLine(x1, y1, x2, y2, col)
+	DrawLine(x1, y1 + 1, x2, y2 + 1, col)
+}
+
+func brackets(x, y, s, col) {
+	k := s / 3 + 2
+	DrawLine(x - s, y - s, x - s + k, y - s, col)
+	DrawLine(x - s, y - s, x - s, y - s + k, col)
+	DrawLine(x + s, y - s, x + s - k, y - s, col)
+	DrawLine(x + s, y - s, x + s, y - s + k, col)
+	DrawLine(x - s, y + s, x - s + k, y + s, col)
+	DrawLine(x - s, y + s, x - s, y + s - k, col)
+	DrawLine(x + s, y + s, x + s - k, y + s, col)
+	DrawLine(x + s, y + s, x + s, y + s - k, col)
+}
+
+func heading_of(f) (deg) {
+	deg = atan2(0.0 - f.x, f.z) * 57.29577951308232
+	if deg < 0.0 { deg = deg + 360.0 }
+}
+
+func pad3(n) (s) {
+	s = str(n)
+	while len(s) < 3 { s = "0" + s }
+}
+
+func hud(g, v) {
+	c := g.craft[0]
+	// tenths of a pixel per design pixel at 720p
+	u := v.h * 10 / 720
+	cx := v.w / 2
+	cy := v.h / 2
+	// combiner glass
+	gw := 250 * u / 10
+	DrawRectangle(cx - gw, cy - 170 * u / 10, gw * 2, 340 * u / 10, Color{3, 22, 24, 105})
+	DrawRectangleLines(cx - gw, cy - 170 * u / 10, gw * 2, 340 * u / 10, green(70))
+
+	// pitch ladder
+	flat := unit3(v3(c.f.x, 0.0, c.f.z))
+	right := unit3(cross(flat, v3(0.0, 1.0, 0.0)))
+	p := -60
+	while p <= 60 {
+		a := float(p) / 57.29577951308232
+		mid := add(v.eye, scale(add(scale(flat, cos(a)), v3(0.0, sin(a), 0.0)), 1000.0))
+		side := scale(right, 45.0)
+		if p == 0 { side = scale(right, 130.0) }
+		x1, y1, ok1 := screen(v, add(mid, scale(side, 2.4)))
+		x2, y2, ok2 := screen(v, add(mid, scale(side, 1.0)))
+		x3, y3, ok3 := screen(v, sub(mid, scale(side, 1.0)))
+		x4, y4, ok4 := screen(v, sub(mid, scale(side, 2.4)))
+		inside := ok1 && ok2 && ok3 && ok4
+		for_y := []int{y1, y2, y3, y4}
+		for_x := []int{x1, x2, x3, x4}
+		j := 0
+		while j < 4 {
+			if abs(float(for_y[j] - cy)) > float(165 * u / 10) || abs(float(for_x[j] - cx)) > float(245 * u / 10) { inside = false }
+			j = j + 1
+		}
+		if inside {
+			line(x1, y1, x2, y2, green(190))
+			line(x3, y3, x4, y4, green(190))
+			if p != 0 { label(str(p), x1 + 4, y1 - 6, 12 * u / 10, green(150)) }
+		}
+		p = p + 10
+	}
+
+	// heading tape
+	hdg := heading_of(c.f)
+	k := int(hdg) / 10 - 3
+	while k <= int(hdg) / 10 + 3 {
+		x := cx + int((float(k * 10) - hdg) * float(u) * 0.55)
+		if abs(float(x - cx)) < float(150 * u / 10) {
+			DrawLine(x, cy - 135 * u / 10, x, cy - 128 * u / 10, green(200))
+			text_mid(pad3(((k * 10) % 360 + 360) % 360), x, cy - 155 * u / 10, 14 * u / 10, green(220))
+		}
+		k = k + 1
+	}
+	DrawLine(cx, cy - 126 * u / 10, cx, cy - 116 * u / 10, amber(255))
+
+	ground := height(c.pos.x, c.pos.z)
+	if ground < 0.0 { ground = 0.0 }
+	agl := int(c.pos.y - ground)
+	boxed("KM/H", str(int(c.speed * 3.6)), cx - 190 * u / 10, cy - 12 * u / 10, u)
+	boxed("AGL M", str(agl), cx + 190 * u / 10, cy - 12 * u / 10, u)
+	label("KILLS  " + str(g.kills), cx - 230 * u / 10, cy + 110 * u / 10, 16 * u / 10, green(255))
+	label("HULL  " + str(int(c.hp)) + "%", cx + 140 * u / 10, cy + 110 * u / 10, 16 * u / 10, green(255))
+	text_mid("GUN", cx, cy + 140 * u / 10, 16 * u / 10, amber(255))
+	if agl < 80 && c.down <= 0.0 { text_mid("PULL UP", cx, cy - 195 * u / 10, 20 * u / 10, Color{255, 100, 60, 255}) }
+
+	// gun cross
+	DrawCircleLines(cx, cy, float(12 * u) / 10.0, green(255))
+	DrawLine(cx - 24 * u / 10, cy, cx - 12 * u / 10, cy, green(255))
+	DrawLine(cx + 12 * u / 10, cy, cx + 24 * u / 10, cy, green(255))
+	DrawLine(cx, cy - 24 * u / 10, cx, cy - 12 * u / 10, green(255))
+
+	// bandits: a bracket on each, range and lead mark on the nearest
+	near := nearest_bandit(g)
+	i := 1
+	while i <= BANDITS {
+		b := g.craft[i]
+		if b.down <= 0.0 {
+			x, y, ok := screen(v, b.pos)
+			if ok {
+				s := 9 * u / 10
+				if i == near {
+					s = 15 * u / 10
+					brackets(x, y, s, amber(255))
+					text_mid(str(int(length(sub(b.pos, c.pos)))) + " M", x, y - s - 18 * u / 10, 14 * u / 10, amber(255))
+					lx, ly, lok := screen(v, lead(c, b))
+					if lok && length(sub(b.pos, c.pos)) < 900.0 { DrawCircleLines(lx, ly, float(6 * u) / 10.0, amber(255)) }
+				} else {
+					brackets(x, y, s, amber(150))
+				}
+			}
+		}
+		i = i + 1
+	}
+
+	// radar on the panel: ahead is up, 2 km to the rim
+	rx := cx
+	ry := v.h - 58 * u / 10
+	rr := 50 * u / 10
+	DrawCircle(rx, ry, float(rr), Color{6, 30, 30, 235})
+	DrawCircleLines(rx, ry, float(rr), green(160))
+	DrawCircleLines(rx, ry, float(rr / 2), green(70))
+	DrawCircle(rx, ry, 3.0, green(255))
+	i = 1
+	while i <= BANDITS {
+		if g.craft[i].down <= 0.0 {
+			d := sub(g.craft[i].pos, c.pos)
+			px := dot(d, right) / 2000.0
+			py := dot(d, flat) / 2000.0
+			m := sqrt(px * px + py * py)
+			if m > 1.0 {
+				px = px / m
+				py = py / m
+			}
+			DrawCircle(rx + int(px * float(rr)), ry - int(py * float(rr)), float(3 * u) / 10.0 + 1.0, amber(255))
+		}
+		i = i + 1
+	}
+	text_mid("HDG " + pad3(int(hdg)), rx - 150 * u / 10, ry - 8 * u / 10, 18 * u / 10, green(230))
+	text_mid("ALT " + str(int(c.pos.y)), rx + 150 * u / 10, ry - 8 * u / 10, 18 * u / 10, green(230))
+
+	if c.down > 0.0 { text_mid("SHOT DOWN", cx, cy - 40 * u / 10, 48 * u / 10, Color{255, 90, 50, 255}) }
+}
